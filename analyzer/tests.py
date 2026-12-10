@@ -1127,7 +1127,7 @@ class MultiConversationChatTests(TestCase):
             stop_reason='end_turn',
         )
 
-        with override_settings(CLAUDE_MODEL='test-chat-model'), \
+        with override_settings(CLAUDE_MODEL='test-chat-model', CLAUDE_MAX_TOKENS=4096), \
                 patch('analyzer.chat_service.PDFStatementParser') as parser_class, \
                 patch('analyzer.chat_service._log_claude_usage'):
             parser_class.return_value._build_client.return_value.messages.create.return_value = response
@@ -1148,11 +1148,11 @@ class MultiConversationChatTests(TestCase):
         self.assertEqual(request['model'], 'test-chat-model')
         self.assertEqual(request['max_tokens'], 4096)
         self.assertIn(
-            'Keep responses concise and focused (aim for under 1500 words)',
+            'Keep responses concise and focused (aim for under 1200 words)',
             request['system'],
         )
         self.assertIn(
-            'prioritize explicit sibling-account references over keywords',
+            'reference-first matching; STATEMENT_INTERBANK_REGEX disabled for statements',
             request['system'],
         )
 
@@ -1220,10 +1220,10 @@ class MultiConversationChatTests(TestCase):
         )
         self.assertIn('prior-statement.pdf', context)
         self.assertIn('new-statement.pdf', context)
-        self.assertIn('prioritize explicit sibling-account references over keywords', context)
-        self.assertIn('do **not** flag statement rows', context)
-        self.assertIn("Reviewer-confirmed flags (interbank_match_status='reviewer_confirmed') are protected", context)
-        self.assertIn('survive recalculation via detect_interbank_transactions()', context)
+        self.assertIn('reference-first matching; STATEMENT_INTERBANK_REGEX disabled for statements', context)
+        self.assertIn('Generic transfer keywords alone do NOT flag statements', context)
+        self.assertIn("Reviewer-confirmed status is protected (survives recalculation)", context)
+        self.assertIn('detect_interbank_transactions()', context)
 
     def test_uploaded_chat_file_is_attached_to_conversation_and_processed(self):
         from unittest.mock import patch

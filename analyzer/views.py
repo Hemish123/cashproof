@@ -230,8 +230,6 @@ def process_batch_in_background(
     conversation_id=None, assistant_message_id=None,
 ):
     try:
-        
-
         def _process_one(uid):
             try:
                 upload = StatementUpload.objects.get(id=uid)
@@ -528,20 +526,18 @@ def chat_workspace_view(request):
             .prefetch_related('attachments')
             .order_by('created_at', 'id')
         )
-        for index, chat_message in enumerate(messages_for_chat):
-            if (
-                chat_message.role != 'ASSISTANT'
-                or chat_message.reply_pending
-                or index == 0
-            ):
-                continue
-            source_message = messages_for_chat[index - 1]
-            if source_message.role != 'REVIEWER':
-                continue
-            chat_message.show_report_link = any(
-                upload.status == 'COMPLETED'
-                for upload in source_message.attachments.all()
-            )
+        for chat_message in messages_for_chat:
+            if chat_message.role == 'ASSISTANT' and not chat_message.reply_pending:
+                # Always show export after every assistant response (including first reply and text-only instructions)
+                # This addresses the request to give export option after **every** assistant response.
+                chat_message.show_report_link = True
+                # Use the conversation's batch if available, otherwise project-level report
+                chat_message.batch_id = (
+                    getattr(chat_message, 'batch_id', None)
+                    or (selected_conversation.batch.id if selected_conversation and selected_conversation.batch else '')
+                )
+            else:
+                chat_message.show_report_link = False
         chat_uploads = selected_conversation.uploads.order_by('-uploaded_at')
         unattached_uploads = chat_uploads.filter(chat_message__isnull=True)
         is_processing = (

@@ -58,9 +58,52 @@
   .message-content ul,.message-content ol{padding-left:22px;margin:6px 0 12px;}
   .message-content li{padding-left:3px;margin:3px 0;}
   .message-content strong{color:var(--ink);font-weight:600;}
-  .message-content code{font-family:'IBM Plex Mono',monospace;font-size:.92em;background:var(--panel-alt);border-radius:4px;padding:1px 4px;}
-  .message-report-link{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--accent);font-size:12px;font-weight:600;text-decoration:none;}
-  .message-report-link:hover{border-color:var(--accent);background:var(--accent-bg);}
+.message-content code{font-family:'IBM Plex Mono',monospace;font-size:.92em;background:var(--panel-alt);border-radius:4px;padding:1px 4px;}
+.message-content table {
+  border-collapse: collapse;
+  margin: 12px 0;
+  width: 100%;
+  font-size: 13px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+.message-content th,
+.message-content td {
+  border: 1px solid #d5d3c9;
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+.message-content th {
+  background: #f3f2ed;
+  font-weight: 600;
+  color: var(--ink);
+}
+.message-content tr:nth-child(even) {
+  background: #f9f8f4;
+}
+.message-content caption {
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--ink);
+  text-align: left;
+}
+.message-content .table-wrapper {
+  overflow-x: auto;
+  margin: 12px 0 16px;
+  padding: 4px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+}
+.message-content .table-wrapper table {
+  margin: 0;
+  box-shadow: none;
+  width: auto;
+  min-width: 100%;
+}
+.message-report-link{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--accent);font-size:12px;font-weight:600;text-decoration:none;}
+
   .message.user .message-content{background:#f3f2ed;border:1px solid var(--line-soft);padding:11px 14px;border-radius:14px 4px 14px 14px;}
   .message.assistant .message-content{padding:2px;}
   .files-panel{border:1px solid var(--line-soft);background:#fafaf8;border-radius:10px;padding:12px 14px;margin:0 0 22px;}
@@ -194,9 +237,17 @@
     .chat-page .message-avatar{width:27px;height:27px;flex-basis:27px;font-size:10px;}
     .chat-page .message-body{max-width:90%;}
     .chat-page .message-content{font-size:13px;line-height:1.6;}
+    .chat-page .message-content table {font-size:12px;}
+    .chat-page .message-content th,
+    .chat-page .message-content td {padding:6px 9px;}
+    .chat-page .message-content .table-wrapper {
+      margin: 10px 0 14px;
+      padding: 2px;
+      border-radius: 6px;
+    }
     .chat-page .message.user .message-content{padding:9px 11px;}
     .chat-page .composer-wrap{padding:0 9px max(9px,env(safe-area-inset-bottom));}
-    .chat-page .composer{padding:10px 11px 8px;border-radius:14px;}
+
     .chat-page .composer textarea{min-height:42px;font-size:16px;}
     .chat-page .composer-bottom{gap:6px;}
     .chat-page .composer-tools{gap:4px;}

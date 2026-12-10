@@ -87,6 +87,7 @@ def process_statement(upload_id, project_id=None):
                             balance=tx_data.get('balance'),
                             category=tx_data.get('category', 'Uncategorized'),
                             cleared_status=tx_data.get('cleared_status'),
+                            reviewer_confirmed_interbank=bool(tx_data.get('reviewer_confirmed_interbank')),
                             is_interbank=bool(tx_data.get('reviewer_confirmed_interbank')),
                             interbank_confidence=(
                                 'reviewer' if tx_data.get('reviewer_confirmed_interbank') else None

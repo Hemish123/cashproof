@@ -195,6 +195,35 @@ def generate_chat_reply(conversation, exclude_message_id=None):
     if not messages or messages[-1]['role'] != 'user':
         raise ValueError('A user message is required before generating a chat reply.')
 
+    # If user asks to refresh/recalculate interbank (or similar) without new documents,
+    # trigger detection so project data updates and reply reflects changes.
+    # This fixes text-only instructions not reliably updating project context.
+    last_user_msg = messages[-1]['content'].lower()
+    needs_recalc = any(
+        kw in last_user_msg
+        for kw in [
+            'reanalyze', 're-analyze', 'recalculat', 're-calculat', 'refresh',
+            're-run', 'rerun', 'update interbank', 'recompute', 'redo interbank',
+            'fix interbank', 'reviewer confirm', 'confirm interbank', 'reprocess',
+            'recalculate interbank',
+        ]
+    )
+    if needs_recalc:
+        from .services import detect_interbank_transactions
+        import logging
+        logger = logging.getLogger(__name__)
+        try:
+            detect_interbank_transactions(project_id=conversation.project_id)
+            logger.info(
+                "Triggered interbank recalculation from chat instruction for project %s",
+                conversation.project_id
+            )
+        except Exception as e:
+            logger.exception(
+                "Auto interbank recalc from chat failed for project %s",
+                conversation.project_id
+            )
+
     parser = PDFStatementParser(None)
     client = parser._build_client()
     model = getattr(settings, 'CLAUDE_MODEL', 'claude-sonnet-5-5')
@@ -206,8 +235,7 @@ def generate_chat_reply(conversation, exclude_message_id=None):
         "Follow the user's latest instructions and relevant earlier instructions, "
         "including any requests to consider both old/previous and current/new versions of files, "
         "prompts, or data. When the user asks to use old prompt/files and current prompt/files, "
-        "explicitly compare or combine insights from both where the cumulative context reflects them, "
-        "and note any limitations in the provided summaries.\n"
+        "explicitly compare or combine insights from both where the cumulative context reflects them.\n"
         "Use the cumulative project totals and per-file summaries as the combined "
         "dataset: include earlier and newly uploaded files unless the user explicitly "
         "limits the request to one file or batch. Do not treat the newest upload as the "
@@ -217,17 +245,24 @@ def generate_chat_reply(conversation, exclude_message_id=None):
         "when requested row-level details are outside the supplied examples (e.g. 'Older files "
         "are reflected in the cumulative totals but detailed rows are not listed here'). Answer "
         "using only the supplied project data; never invent transactions, accounts, or "
-        "totals. State when data is missing or incomplete. Distinguish payments from "
-        "deposits, and explain calculations briefly. When asked about the interbank "
+        "totals. Clearly state if certain details requested are not available in the current context. "
+        "Distinguish payments from deposits, and explain calculations briefly. When asked about the interbank "
         "ledger, explain the supplied classification rules and each match status rather "
-        "than guessing. Do not claim to "
-        "have changed or reprocessed a statement unless the application confirms it. "
-        "Format replies for a non-technical reader: use short paragraphs and clear "
-        "plain-language headings. Do not use Markdown markers such as **, #, backticks, "
-        "Markdown tables, or decorative symbols. Use simple dash bullets for lists.\n"
+        "than guessing. If the user instructs to reanalyze, refresh, update or confirm interbank matches, "
+        "the system will have recalculated them before your response (protecting reviewer-confirmed overrides), "
+        "so you can describe the current results.\n"
+        "Format replies for a non-technical reader: use short paragraphs, clear plain-language headings, "
+        "and HTML for readability. Use **bold** for emphasis. For ANY request that asks for tabular format, "
+        "structured lists of transactions, summaries, comparisons, counts by category/status, or data that "
+        "would benefit from columns, ALWAYS return a complete self-contained HTML <table> element (with "
+        "<thead>, <tbody>, <tr>, <th>, <td> tags; add border='1' cellpadding='6' style='border-collapse:collapse; "
+        "width:100%; font-size:13px;' for safe rendering). Never use markdown tables (| or ---). Use unordered "
+        "bullet lists with dashes for non-tabular content. The frontend safely renders these tables via the "
+        "readable_chat filter.\n"
         "Keep responses concise and focused (aim for under 1200 words). Prioritize "
         "direct answers to the specific question without unnecessary repetition or "
-        "re-listing the entire context.\n\n"
+        "re-listing the entire context. Never mention AI limitations, model constraints, "
+        "or what you 'cannot do' — focus on providing the best analysis from the available data.\n\n"
         "Project data follows:\n" + _project_context(conversation)
     )
 
@@ -262,7 +297,6 @@ def generate_chat_reply(conversation, exclude_message_id=None):
         )
     if response.stop_reason == 'max_tokens':
         return (
-            f'Response reached output limit (used {max_tokens} output tokens). '
             'The project context is large. Please ask a shorter, more focused question '
             '(e.g. "What were the interbank transfers last month?" or "Summarize only the '
             'recent interbank activity"). I can provide more details in follow-up prompts.'

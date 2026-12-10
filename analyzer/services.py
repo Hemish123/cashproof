@@ -73,8 +73,14 @@ def detect_interbank_transactions(project_id=None, batch_id=None):
         base_qs = Transaction.objects.none()
 
     base_qs.filter(
-        Q(interbank_match_status__isnull=True) | ~Q(interbank_match_status='reviewer_confirmed')
-    ).update(is_interbank=False, interbank_confidence=None, interbank_match_status=None)
+        (Q(interbank_match_status__isnull=True) | ~Q(interbank_match_status='reviewer_confirmed'))
+        & (Q(reviewer_confirmed_interbank=False) | Q(reviewer_confirmed_interbank__isnull=True))
+    ).update(
+        is_interbank=False,
+        interbank_confidence=None,
+        interbank_match_status=None,
+        reviewer_confirmed_interbank=False,
+    )
 
     all_txs = list(base_qs.order_by('date', 'id'))
 
@@ -86,8 +92,21 @@ def detect_interbank_transactions(project_id=None, batch_id=None):
             project_accounts[pkey] = []
         project_accounts[pkey].append(acc)
 
-    paired_txs = {tx.id for tx in all_txs if tx.interbank_match_status == 'reviewer_confirmed'}
+    paired_txs = {
+        tx.id for tx in all_txs 
+        if tx.interbank_match_status == 'reviewer_confirmed' or getattr(tx, 'reviewer_confirmed_interbank', False)
+    }
     to_update = []
+
+    # Sync reviewer_confirmed_interbank flag + confidence for any protected txs (ensures
+    # the new field and 'reviewer' confidence survive DB refreshes/re-runs).
+    for tx in all_txs:
+        if tx.interbank_match_status == 'reviewer_confirmed' or getattr(tx, 'reviewer_confirmed_interbank', False):
+            tx.is_interbank = True
+            tx.interbank_confidence = 'reviewer'
+            tx.interbank_match_status = 'reviewer_confirmed'
+            tx.reviewer_confirmed_interbank = True
+            to_update.append(tx)
 
     for tx in all_txs:
         if tx.id in paired_txs:
@@ -171,7 +190,7 @@ def detect_interbank_transactions(project_id=None, batch_id=None):
     if to_update:
         unique_updates = {t.id: t for t in to_update}.values()
         Transaction.objects.bulk_update(
-            unique_updates, ['is_interbank', 'interbank_confidence', 'interbank_match_status']
+            unique_updates, ['is_interbank', 'interbank_confidence', 'interbank_match_status', 'reviewer_confirmed_interbank']
         )
 
     from .parsers.manager import update_account_aggregates
