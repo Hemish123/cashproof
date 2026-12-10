@@ -1,13 +1,20 @@
-from decimal import Decimal
 import re
-from datetime import timedelta
-import numpy as np
+from django.db.models import Q
 from .models import BankAccount, Transaction
 
 def _clean(s: str) -> str:
+    """Remove spaces and dashes (helps join hyphenated numbers in descriptions)."""
     return re.sub(r'[\s\-]', '', s or '')
 
-def _business_day_window(date, max_business_days=2):
+
+def _clean_account(s: str) -> str:
+    """Return only the digits from an account number for sibling matching.
+    This handles account numbers containing dashes, spaces, or letters."""
+    return re.sub(r'\D', '', s or '')
+
+
+def _business_day_window(date, max_business_days=3):
+    import numpy as np
     lo = np.busday_offset(date, -max_business_days, roll='forward')
     hi = np.busday_offset(date, max_business_days, roll='backward')
     return lo.astype('datetime64[D]').tolist(), hi.astype('datetime64[D]').tolist()
@@ -46,6 +53,12 @@ INTERBANK_EXCLUSION_REGEX = re.compile(
 )
 
 def detect_interbank_transactions(project_id=None, batch_id=None):
+    """
+    Detect interbank (internal/sibling account) transfers within a project or batch.
+    Matches by explicit account number reference in description (preferred) or
+    reconciliation-specific keywords, with amount and 3-business-day date window.
+    Reviewer-confirmed flags are preserved. Updates aggregates afterward.
+    """
     if batch_id is not None:
         user_accounts = list(BankAccount.objects.filter(batch_id=batch_id))
     elif project_id is not None:
@@ -59,7 +72,9 @@ def detect_interbank_transactions(project_id=None, batch_id=None):
     else:
         base_qs = Transaction.objects.none()
 
-    base_qs.update(is_interbank=False, interbank_confidence=None, interbank_match_status=None)
+    base_qs.filter(
+        Q(interbank_match_status__isnull=True) | ~Q(interbank_match_status='reviewer_confirmed')
+    ).update(is_interbank=False, interbank_confidence=None, interbank_match_status=None)
 
     all_txs = list(base_qs.order_by('date', 'id'))
 
@@ -71,7 +86,7 @@ def detect_interbank_transactions(project_id=None, batch_id=None):
             project_accounts[pkey] = []
         project_accounts[pkey].append(acc)
 
-    paired_txs = set()
+    paired_txs = {tx.id for tx in all_txs if tx.interbank_match_status == 'reviewer_confirmed'}
     to_update = []
 
     for tx in all_txs:
@@ -97,14 +112,13 @@ def detect_interbank_transactions(project_id=None, batch_id=None):
         
         is_fee = bool(INTERBANK_EXCLUSION_REGEX.search(tx.description))
         has_recon_keywords = (not is_fee) and is_reconciliation and bool(re.search(r'\b(transfer|trans)\b', desc_lower))
-        # has_stmt_keywords = (not is_fee) and (not is_reconciliation) and bool(STATEMENT_INTERBANK_REGEX.search(tx.description))
         has_stmt_keywords = False
 
         for sib in sibling_accounts:
-            sib_num = _clean(sib.account_number)
+            sib_num = _clean_account(sib.account_number)
             is_referenced = False
             
-            if not is_reconciliation and sib_num and sib_num.lower() != 'unknownaccount':
+            if (not is_fee) and sib_num:
                 numbers_in_desc = re.findall(r'\d+', desc_cleaned)
                 if any(num.endswith(sib_num) for num in numbers_in_desc):
                     is_referenced = True
@@ -134,7 +148,7 @@ def detect_interbank_transactions(project_id=None, batch_id=None):
                         if tx.id not in paired_txs:
                             to_update.append(tx)
                         break
-        
+
         if matched_other:
             tx.is_interbank = True
             tx.interbank_confidence = confidence

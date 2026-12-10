@@ -1,0 +1,1057 @@
+{
+  "info": {
+    "_postman_id": "d326f315-b326-4bb7-8fd5-3431d6b1f26c",
+    "name": "CashProof - Full Application API",
+    "description": "Folder-organized collection for the Django routes in CashProof. Most analyzer/auth routes are HTML form views, not REST endpoints: expect HTML responses and redirects. Postman keeps the Django session cookie; first call Auth > Login page, then Login. Set baseUrl and ids in collection variables. The collection script copies the csrftoken cookie into X-CSRFToken for unsafe requests. For Apidog, run Login page first; if its imported scripts do not set csrfToken, copy the csrftoken cookie value from that response into the csrfToken collection/environment variable. The cookie jar must also retain csrftoken and sessionid.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    },
+    {
+      "key": "csrfToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "username",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fullName",
+      "value": "Postman User",
+      "type": "string"
+    },
+    {
+      "key": "email",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "projectId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "batchId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "accountId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "statementUploadId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "uploadId",
+      "value": "11111111-2222-4333-8444-555555555555",
+      "type": "string"
+    },
+    {
+      "key": "fileIndex",
+      "value": "0",
+      "type": "string"
+    },
+    {
+      "key": "chunkIndex",
+      "value": "0",
+      "type": "string"
+    },
+    {
+      "key": "insuranceAnalysisId",
+      "value": "1",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const csrf = pm.cookies.get('csrftoken') || pm.collectionVariables.get('csrfToken');",
+          "if (csrf && !['GET', 'HEAD', 'OPTIONS'].includes(pm.request.method)) {",
+          "  pm.request.headers.upsert({ key: 'X-CSRFToken', value: csrf });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 - Authentication",
+      "description": "Session-based Django authentication. Call Login page first so Postman receives the CSRF cookie, then submit Login. Postman stores the session cookie automatically for subsequent requests.",
+      "item": [
+        {
+          "name": "Root redirect",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/"
+          }
+        },
+        {
+          "name": "Django admin page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/admin/"
+          }
+        },
+        {
+          "name": "Login page (get CSRF cookie)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/login/"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const csrfCookie = pm.cookies.get('csrftoken') || ((pm.response.headers.get('Set-Cookie') || '').match(/csrftoken=([^;]+)/) || [])[1];",
+                  "if (csrfCookie) pm.collectionVariables.set('csrfToken', csrfCookie);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "{{username}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{password}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/login/"
+          }
+        },
+        {
+          "name": "Signup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "full_name",
+                  "value": "{{fullName}}",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "{{username}}",
+                  "type": "text"
+                },
+                {
+                  "key": "email",
+                  "value": "{{email}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{password}}",
+                  "type": "text"
+                },
+                {
+                  "key": "confirm_password",
+                  "value": "{{password}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/signup/"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/logout/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 - Projects",
+      "description": "Project list/workspace/setup/detail views. POSTs are HTML form submissions and redirect on success.",
+      "item": [
+        {
+          "name": "List projects (dashboard)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/projects/"
+          }
+        },
+        {
+          "name": "Create project (dashboard)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "name",
+                  "value": "Postman project",
+                  "type": "text"
+                },
+                {
+                  "key": "client_name",
+                  "value": "Example client",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/"
+          }
+        },
+        {
+          "name": "Project workspace",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/projects/workspace/"
+          }
+        },
+        {
+          "name": "Create project (workspace)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "name",
+                  "value": "Postman project",
+                  "type": "text"
+                },
+                {
+                  "key": "client_name",
+                  "value": "Example client",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/workspace/"
+          }
+        },
+        {
+          "name": "Project setup",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/setup/"
+          }
+        },
+        {
+          "name": "Add account during setup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "add_account",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "bank_name",
+                  "value": "Example Bank",
+                  "type": "text"
+                },
+                {
+                  "key": "account_number",
+                  "value": "1234567890",
+                  "type": "text"
+                },
+                {
+                  "key": "account_holder",
+                  "value": "Example Holder",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/setup/"
+          }
+        },
+        {
+          "name": "Finish setup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "finish_setup",
+                  "value": "1",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/setup/"
+          }
+        },
+        {
+          "name": "Project detail (optional batchId query)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/?batch_id={{batchId}}"
+          }
+        },
+        {
+          "name": "Update project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "update_project",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "value": "Updated project name",
+                  "type": "text"
+                },
+                {
+                  "key": "client_name",
+                  "value": "Updated client",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/"
+          }
+        },
+        {
+          "name": "Add account from project detail",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "add_account",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "bank_name",
+                  "value": "Example Bank",
+                  "type": "text"
+                },
+                {
+                  "key": "account_number",
+                  "value": "1234567890",
+                  "type": "text"
+                },
+                {
+                  "key": "account_holder",
+                  "value": "Example Holder",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/"
+          }
+        },
+        {
+          "name": "Delete project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Referer",
+                "value": "{{baseUrl}}/analyzer/projects/"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": []
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/delete/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Statement uploads and chat",
+      "description": "Direct statement upload uses multipart form data. The chat upload endpoints accept one raw binary chunk per request; initialize the manifest first, upload every chunk, then submit chunk_manifest through the chat form.",
+      "item": [
+        {
+          "name": "Upload statements directly (multipart)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "upload_action",
+                  "value": "current_batch",
+                  "type": "text"
+                },
+                {
+                  "key": "batch_id",
+                  "value": "{{batchId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "project",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "source_type",
+                  "value": "STATEMENT",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/"
+          }
+        },
+        {
+          "name": "Start a new batch with statements (multipart)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "upload_action",
+                  "value": "new_batch",
+                  "type": "text"
+                },
+                {
+                  "key": "project",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "source_type",
+                  "value": "STATEMENT",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/"
+          }
+        },
+        {
+          "name": "Start chunked upload (JSON)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"upload_id\": \"{{uploadId}}\",\n  \"files\": [\n    { \"name\": \"statement.pdf\", \"size\": 1048576 },\n    { \"name\": \"transactions.csv\", \"size\": 1024 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/chat-upload-start/"
+          }
+        },
+        {
+          "name": "Upload one chunk (raw binary)",
+          "description": "Set fileIndex to the zero-based file index in the start manifest and chunkIndex to the zero-based 512 KiB chunk number. The raw body must be one chunk only (last chunk may be smaller). In Postman choose Body > binary and select that chunk file. Repeat for every chunk. For manual chunking in PowerShell: $bytes=[IO.File]::ReadAllBytes('statement.pdf'); for($i=0;$i -lt [math]::Ceiling($bytes.Length/524288);$i++){ $start=$i*524288; $count=[math]::Min(524288,$bytes.Length-$start); [IO.File]::WriteAllBytes(\"chunk-$i.bin\",$bytes[$start..($start+$count-1)]) }. Then submit the chat message with the same uploadId.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              },
+              {
+                "key": "X-Chat-Upload-Id",
+                "value": "{{uploadId}}"
+              },
+              {
+                "key": "X-Chat-File-Index",
+                "value": "{{fileIndex}}"
+              },
+              {
+                "key": "X-Chat-Chunk-Index",
+                "value": "{{chunkIndex}}"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/chat-upload-chunk/"
+          }
+        },
+        {
+          "name": "Submit chat message with assembled files",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "review_chat_submit",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "project",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "batch_id",
+                  "value": "{{batchId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "source_type",
+                  "value": "STATEMENT",
+                  "type": "text"
+                },
+                {
+                  "key": "message",
+                  "value": "Please review these statements and check for transfers between project accounts.",
+                  "type": "text"
+                },
+                {
+                  "key": "chunk_manifest",
+                  "value": "{{uploadId}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/"
+          }
+        },
+        {
+          "name": "Send chat correction (no files)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "review_chat_submit",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "project",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "batch_id",
+                  "value": "{{batchId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "message",
+                  "value": "The transfer on 2026-05-12 between accounts ending 1234 and 5678 is interbank.",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Accounts",
+      "description": "Manual bank-account CRUD is implemented as form POSTs; successful mutations redirect to the account list or project setup page.",
+      "item": [
+        {
+          "name": "List bank accounts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/bank-accounts/"
+          }
+        },
+        {
+          "name": "Add bank account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "add_account",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "project_id",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "bank_name",
+                  "value": "Example Bank",
+                  "type": "text"
+                },
+                {
+                  "key": "account_number",
+                  "value": "1234567890",
+                  "type": "text"
+                },
+                {
+                  "key": "account_holder",
+                  "value": "Example Holder",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/bank-accounts/"
+          }
+        },
+        {
+          "name": "Edit bank account (account list)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "edit_account",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "account_id",
+                  "value": "{{accountId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "project_id",
+                  "value": "{{projectId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "bank_name",
+                  "value": "Updated Bank",
+                  "type": "text"
+                },
+                {
+                  "key": "account_number",
+                  "value": "1234567890",
+                  "type": "text"
+                },
+                {
+                  "key": "account_holder",
+                  "value": "Updated Holder",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/bank-accounts/"
+          }
+        },
+        {
+          "name": "Delete bank account (account list)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "delete_account",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "account_id",
+                  "value": "{{accountId}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/bank-accounts/"
+          }
+        },
+        {
+          "name": "Edit account for project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "bank_name",
+                  "value": "Updated Bank",
+                  "type": "text"
+                },
+                {
+                  "key": "account_number",
+                  "value": "1234567890",
+                  "type": "text"
+                },
+                {
+                  "key": "account_holder",
+                  "value": "Updated Holder",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/account/{{accountId}}/edit/"
+          }
+        },
+        {
+          "name": "Delete account for project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": []
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/account/{{accountId}}/delete/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Documents, status, and reports",
+      "item": [
+        {
+          "name": "Project upload status (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/status/"
+          }
+        },
+        {
+          "name": "Global upload status (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/api/global-status/"
+          }
+        },
+        {
+          "name": "Delete one document",
+          "description": "This existing route deletes on GET. Use a valid numeric statementUploadId; this is destructive.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/delete/{{statementUploadId}}/"
+          }
+        },
+        {
+          "name": "Bulk delete documents",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "upload_ids",
+                  "value": "1",
+                  "type": "text"
+                },
+                {
+                  "key": "upload_ids",
+                  "value": "2",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/bulk-delete/"
+          }
+        },
+        {
+          "name": "Download Excel report (optional batchId)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analyzer/projects/{{projectId}}/download/?batch_id={{batchId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Insurance analysis",
+      "description": "Insurance analysis is a form upload workflow, not a JSON API. Upload an Excel workbook as multipart field excel_file; the server redirects to the generated dashboard.",
+      "item": [
+        {
+          "name": "Insurance upload page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/insurance/upload/"
+          }
+        },
+        {
+          "name": "Upload insurance workbook (multipart)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRFToken",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "excel_file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/insurance/upload/"
+          }
+        },
+        {
+          "name": "View insurance analysis dashboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/insurance/dashboard/{{insuranceAnalysisId}}/"
+          }
+        }
+      ]
+    }
+  ]
+}

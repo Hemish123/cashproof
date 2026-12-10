@@ -11,8 +11,12 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 """
 
 import os
-from dotenv import load_dotenv
-load_dotenv(override=True)
+try:
+    from dotenv import load_dotenv
+    load_dotenv(override=True)
+except ImportError:
+    # Allow test collection / CI environments that do not have python-dotenv installed
+    pass
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -34,11 +38,14 @@ ALLOWED_HOSTS = [
     "127.0.0.1",
     ".azurewebsites.net",
     "cashproof.jmstech.co",
+    ".devtunnels.ms"
 ]
 
 CSRF_TRUSTED_ORIGINS = [
     "https://cashproof-gqhxcje9e4bkg0cu.centralindia-01.azurewebsites.net",
     "https://cashproof.jmstech.co",
+    "http://127.0.0.1:8000",
+    "https://qqn67903-8000.inc1.devtunnels.ms"
 ]
 
 
@@ -194,14 +201,14 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-# OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")  # choose a model you have access to
-OPENAI_TIMEOUT = int(os.getenv("OPENAI_TIMEOUT", "90"))
-
-AZURE_OPENAI_API_KEY=os.getenv("AZURE_OPENAI_API_KEY")
-AZURE_OPENAI_ENDPOINT=os.getenv("AZURE_OPENAI_ENDPOINT")
-AZURE_OPENAI_DEPLOYMENT=os.getenv("AZURE_OPENAI_DEPLOYMENT","gpt-4.1-mini")
-AZURE_OPENAI_API_VERSION=os.getenv("AZURE_OPENAI_API_VERSION","2024-02-15-preview")
+# Legacy OpenAI settings retained for reference:
+# OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+# OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+# OPENAI_TIMEOUT = int(os.getenv("OPENAI_TIMEOUT", "90"))
+# AZURE_OPENAI_API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
+# AZURE_OPENAI_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
+# AZURE_OPENAI_DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini")
+# AZURE_OPENAI_API_VERSION = os.getenv("AZURE_OPENAI_API_VERSION", "2024-02-15-preview")
 
 
 MAX_CONCURRENT_FILES = 5   # how many files process at once
@@ -209,8 +216,16 @@ MAX_PDF_WORKERS = 15       # how many pages per file process at once
 PDF_PAGE_CHUNK_SIZE = 3
 
 
-OPENAI_MODEL = "gpt-4.1"
-OPENAI_ESCALATION_MODEL = "gpt-4.1"
+# OPENAI_MODEL = "gpt-4.1"
+# OPENAI_ESCALATION_MODEL = "gpt-4.1"
+
+# Workspace-scoped Developer API keys need no workspace ID; organization-scoped
+# keys require ANTHROPIC_WORKSPACE_ID (or CLAUDE_WORKSPACE_ID) on every request.
+CLAUDE_API_KEY = os.getenv("ANTHROPIC_API_KEY") or os.getenv("CLAUDE_API_KEY")
+CLAUDE_WORKSPACE_ID = os.getenv("ANTHROPIC_WORKSPACE_ID") or os.getenv("CLAUDE_WORKSPACE_ID")
+CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
+CLAUDE_TIMEOUT = int(os.getenv("CLAUDE_TIMEOUT", "90"))
+CLAUDE_MAX_TOKENS = int(os.getenv("CLAUDE_MAX_TOKENS", "32768"))
 
 PDF_TEXT_CHUNK_SIZE = 5
 PDF_VISION_CHUNK_SIZE = 1

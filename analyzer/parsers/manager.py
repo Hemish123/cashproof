@@ -20,6 +20,7 @@ def process_statement(upload_id, project_id=None):
         if ext == '.pdf':
             parser = PDFStatementParser(file_path)
             parser.is_reconciliation = (upload.source_type == 'RECONCILIATION')
+            parser.review_instructions = upload.processing_instructions
         elif ext in ('.csv', '.xlsx', '.xls'):
             parser = CSVExcelParser(file_path)
         else:
@@ -86,7 +87,13 @@ def process_statement(upload_id, project_id=None):
                             balance=tx_data.get('balance'),
                             category=tx_data.get('category', 'Uncategorized'),
                             cleared_status=tx_data.get('cleared_status'),
-                            is_interbank=False
+                            is_interbank=bool(tx_data.get('reviewer_confirmed_interbank')),
+                            interbank_confidence=(
+                                'reviewer' if tx_data.get('reviewer_confirmed_interbank') else None
+                            ),
+                            interbank_match_status=(
+                                'reviewer_confirmed' if tx_data.get('reviewer_confirmed_interbank') else None
+                            ),
                         )
                     )
                 Transaction.objects.bulk_create(tx_instances)

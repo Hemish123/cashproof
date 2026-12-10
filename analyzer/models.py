@@ -19,6 +19,49 @@ class AnalysisBatch(models.Model):
     def __str__(self):
         return f"{self.project.name} - {self.name}"
 
+
+class ChatConversation(models.Model):
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='chat_conversations')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='chat_conversations')
+    batch = models.ForeignKey(
+        AnalysisBatch, on_delete=models.SET_NULL, related_name='chat_conversations',
+        null=True, blank=True,
+    )
+    title = models.CharField(max_length=180, default='New chat')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+
+    def __str__(self):
+        return self.title
+
+
+class ProjectChatMessage(models.Model):
+    ROLE_CHOICES = [
+        ('REVIEWER', 'Reviewer'),
+        ('ASSISTANT', 'Assistant'),
+    ]
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='chat_messages')
+    batch = models.ForeignKey(AnalysisBatch, on_delete=models.CASCADE, related_name='chat_messages', null=True, blank=True)
+    conversation = models.ForeignKey(
+        ChatConversation, on_delete=models.CASCADE, related_name='messages',
+        null=True, blank=True,
+    )
+    reply_pending = models.BooleanField(default=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='project_chat_messages')
+    role = models.CharField(max_length=10, choices=ROLE_CHOICES)
+    content = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f"{self.project.name} {self.role.lower()} message"
+
 class StatementUpload(models.Model):
     STATUS_CHOICES = [
         ('PENDING', 'Pending'),
@@ -35,10 +78,19 @@ class StatementUpload(models.Model):
     batch = models.ForeignKey(AnalysisBatch, on_delete=models.CASCADE, related_name='uploads', null=True, blank=True)
     source_type = models.CharField(max_length=20, choices=SOURCE_CHOICES, default='STATEMENT')
     user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='uploads')
+    conversation = models.ForeignKey(
+        ChatConversation, on_delete=models.SET_NULL, related_name='uploads',
+        null=True, blank=True,
+    )
+    chat_message = models.ForeignKey(
+        ProjectChatMessage, on_delete=models.SET_NULL, related_name='attachments',
+        null=True, blank=True,
+    )
     file = models.FileField(upload_to='statements/')
     uploaded_at = models.DateTimeField(auto_now_add=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
     error_message = models.TextField(null=True, blank=True)
+    processing_instructions = models.TextField(blank=True, default='')
     total_deposits = models.DecimalField(max_digits=15, decimal_places=2, default=0.00)
     total_payments = models.DecimalField(max_digits=15, decimal_places=2, default=0.00)
 

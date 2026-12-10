@@ -1,0 +1,781 @@
+{% extends 'analyzer/base.html' %}
+{% load custom_filters %}
+
+{% block title %}Chat | Cash Proof{% endblock %}
+{% block nav_chat_class %}active{% endblock %}
+{% block body_class %}chat-page{% endblock %}
+
+{% block extra_css %}
+  .chat-workspace{display:grid;grid-template-columns:290px minmax(0,1fr);height:100vh;min-height:600px;background:var(--paper);}
+  .chat-history{background:#f4f3ee;border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0;}
+  .history-head{padding:22px 18px 16px;border-bottom:1px solid var(--line-soft);display:flex;align-items:flex-start;justify-content:space-between;gap:8px;}
+  .history-heading{min-width:0;}
+  .history-head h1{font-size:21px;}
+  .history-head p{color:var(--muted);font-size:12px;margin-top:3px;}
+  .history-toggle{width:28px;height:28px;display:grid;place-items:center;flex-shrink:0;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink-2);cursor:pointer;}
+  .history-toggle:hover{background:var(--panel-alt);}
+  .new-chat-form{padding:14px 14px 12px;border-bottom:1px solid var(--line-soft);display:grid;gap:8px;}
+  .new-chat-form label,.chat-controls label{font-size:11px;color:var(--muted);font-weight:600;letter-spacing:.04em;text-transform:uppercase;}
+  .new-chat-form select,.chat-controls select{width:100%;height:38px;border:1px solid var(--line);border-radius:7px;background:white;color:var(--ink);padding:0 10px;}
+  .primary-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:7px;background:var(--accent);color:white;padding:10px 14px;font-weight:600;cursor:pointer;}
+  .primary-button:hover{filter:brightness(.92);}
+  .primary-button:disabled{opacity:.55;cursor:wait;}
+  .history-list{padding:10px;overflow:auto;flex:1;}
+  .history-label{padding:8px 8px 5px;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;}
+  .conversation-link{display:block;padding:10px;border-radius:8px;margin:2px 0;color:var(--ink-2);border:1px solid transparent;}
+  .conversation-link[hidden]{display:none;}
+  .conversation-link:hover{background:#ebe9e1;}
+  .conversation-link.active{background:white;border-color:var(--line);box-shadow:0 2px 8px rgba(21,31,53,.04);}
+  .conversation-title{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);}
+  .conversation-project{font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .history-empty{padding:12px 8px;color:var(--muted);font-size:12px;}
+  .chat-main{min-width:0;display:flex;flex-direction:column;height:100vh;min-height:600px;background:var(--panel);}
+  .chat-header{padding:15px 26px;border-bottom:1px solid var(--line-soft);display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:68px;}
+  .chat-heading{min-width:0;}
+  .chat-heading h2{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .chat-heading p{font-size:12px;color:var(--muted);margin-top:2px;}
+  .header-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;}
+  .header-action{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:7px;background:white;padding:8px 11px;color:var(--ink-2);font-size:12px;font-weight:600;}
+  .header-action:hover{background:var(--panel-alt);}
+  .chat-scroll{flex:1;overflow:auto;padding:28px 20px 20px;}
+  .chat-inner{width:min(820px,100%);margin:0 auto;}
+  .welcome{margin:8vh auto 0;text-align:center;max-width:520px;}
+  .welcome-mark{width:46px;height:46px;border-radius:15px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;margin:0 auto 16px;}
+  .welcome h2{font-size:29px;}
+  .welcome p{color:var(--muted);font-size:14px;margin-top:9px;}
+  .message{display:flex;gap:12px;margin:0 0 24px;align-items:flex-start;}
+  .message.user{justify-content:flex-end;}
+  .message-avatar{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:0 0 30px;background:var(--accent-bg);color:var(--accent);font-size:11px;font-weight:700;}
+  .message.user .message-avatar{order:2;background:#e9edf4;color:var(--ink-2);}
+  .message-body{max-width:min(720px,88%);min-width:0;}
+  .message.user .message-body{order:1;}
+  .message-meta{font-size:11px;color:var(--muted);margin:0 0 5px 2px;}
+  .message.user .message-meta{text-align:right;margin-right:2px;}
+  .message-content{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;color:var(--ink-2);}
+  .message-content p{margin:0 0 12px;}
+  .message-content p:last-child{margin-bottom:0;}
+  .message-content h1,.message-content h2,.message-content h3,.message-content h4{font-family:inherit;font-size:15px;line-height:1.4;margin:16px 0 7px;color:var(--ink);}
+  .message-content ul,.message-content ol{padding-left:22px;margin:6px 0 12px;}
+  .message-content li{padding-left:3px;margin:3px 0;}
+  .message-content strong{color:var(--ink);font-weight:600;}
+  .message-content code{font-family:'IBM Plex Mono',monospace;font-size:.92em;background:var(--panel-alt);border-radius:4px;padding:1px 4px;}
+  .message-report-link{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--accent);font-size:12px;font-weight:600;text-decoration:none;}
+  .message-report-link:hover{border-color:var(--accent);background:var(--accent-bg);}
+  .message.user .message-content{background:#f3f2ed;border:1px solid var(--line-soft);padding:11px 14px;border-radius:14px 4px 14px 14px;}
+  .message.assistant .message-content{padding:2px;}
+  .files-panel{border:1px solid var(--line-soft);background:#fafaf8;border-radius:10px;padding:12px 14px;margin:0 0 22px;}
+  .files-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;}
+  .files-heading strong{font-size:12px;color:var(--ink);}
+  .files-heading span{font-size:11px;color:var(--muted);}
+  .file-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line-soft);font-size:12px;}
+  .file-icon{width:28px;height:28px;border-radius:7px;background:white;border:1px solid var(--line-soft);display:grid;place-items:center;color:var(--accent);flex-shrink:0;}
+  .file-details{min-width:0;flex:1;}
+  .file-name{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:500;}
+  .file-error{display:block;color:#9b3b32;font-size:11px;margin-top:2px;}
+  .message-attachments{display:grid;gap:6px;margin-top:9px;}
+  .message-attachment{display:flex;align-items:center;gap:9px;min-width:0;padding:8px 10px;border:1px solid var(--line-soft);border-radius:9px;background:var(--panel);}
+  .message.user .message-attachment{background:rgba(255,255,255,.72);}
+  .message-attachment .file-icon{width:27px;height:27px;}
+  .message-attachment .file-details{font-size:11px;}
+  .message-attachment .status-pill{margin-left:auto;}
+  .message-attachment-error{color:#9b3b32;font-size:10px;line-height:1.4;margin-top:2px;}
+  .status-pill{font-size:10px;font-weight:700;letter-spacing:.03em;padding:3px 7px;border-radius:20px;white-space:nowrap;background:#eee;color:var(--muted);}
+  .status-pill.completed{background:var(--verified-bg);color:var(--verified);}
+  .status-pill.failed{background:#fae9e7;color:#9b3b32;}
+  .status-pill.processing,.status-pill.pending{background:var(--flag-bg);color:var(--flag);}
+  .composer-wrap{padding:0 20px 17px;}
+  .composer{width:min(820px,100%);margin:0 auto;border:1px solid #d5d3c9;border-radius:14px;background:white;box-shadow:0 4px 18px rgba(21,31,53,.07);padding:11px 12px 9px;}
+  .composer textarea{display:block;width:100%;resize:none;min-height:44px;max-height:160px;border:0;outline:0;background:transparent;padding:4px 4px 8px;color:var(--ink);font-size:14px;line-height:1.5;}
+  .composer textarea:focus{outline:none;}
+  .composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+  .composer-tools{display:flex;align-items:center;gap:8px;min-width:0;}
+  .attach-button{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);font-size:12px;cursor:pointer;padding:7px 8px;border-radius:6px;}
+  .attach-button:hover{background:var(--panel-alt);}
+  .attach-button input{display:none;}
+  .chat-controls{display:flex;align-items:center;gap:8px;}
+  .chat-controls select{width:auto;height:32px;font-size:11px;}
+  .send-button{width:34px;height:34px;border:0;border-radius:8px;background:var(--accent);color:white;display:grid;place-items:center;cursor:pointer;}
+  .send-button:disabled{opacity:.5;cursor:wait;}
+  .selected-files{display:flex;gap:6px;flex-wrap:wrap;padding:3px 3px 8px;}
+  .selected-file{display:inline-flex;align-items:center;gap:6px;background:#f1f0eb;border-radius:6px;padding:4px 7px;font-size:11px;max-width:100%;}
+  .selected-file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px;}
+  .selected-file button{border:0;background:none;color:var(--muted);font-size:15px;cursor:pointer;line-height:1;}
+  .upload-status{font-size:11px;color:var(--muted);padding:0 4px 5px;}
+  .chat-error{color:#9b3b32;font-size:12px;padding:6px 4px;}
+  .composer-hint{text-align:center;color:#8a8e97;font-size:10px;margin-top:8px;}
+  .empty-chat-link{display:inline-block;margin-top:18px;font-size:12px;color:var(--accent);font-weight:600;}
+  .welcome-prompts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:24px auto 0;text-align:left;}
+  .welcome-prompt{display:flex;flex-direction:column;gap:7px;min-height:100px;padding:13px;border:1px solid var(--line);border-radius:11px;background:var(--panel);color:var(--ink-2);text-align:left;cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s;}
+  .welcome-prompt:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 5px 16px rgba(21,31,53,.07);}
+  .welcome-prompt strong{font-size:12px;color:var(--ink);}
+  .welcome-prompt span{font-size:11px;color:var(--muted);line-height:1.45;}
+  .welcome-prompt-icon{width:28px;height:28px;display:grid;place-items:center;border-radius:8px;background:var(--accent-bg);color:var(--accent);font-size:14px;font-weight:600;}
+  .chat-page .chat-workspace{height:100dvh;min-height:0;overflow:hidden;}
+  .chat-page .chat-history{background:#f7f6f2;}
+  .chat-page .chat-main{height:100dvh;min-height:0;}
+  .chat-page .chat-header{background:rgba(255,255,255,.96);padding:14px 28px;}
+  .chat-page .chat-heading h2{font-size:19px;}
+  .chat-page .chat-heading p{font-size:12.5px;}
+  .chat-page .chat-scroll{overscroll-behavior:contain;scrollbar-gutter:stable;}
+  .chat-page .message{gap:11px;margin-bottom:28px;}
+  .chat-page .message-avatar{width:32px;height:32px;flex-basis:32px;}
+  .chat-page .message-content{font-size:14px;}
+  .chat-page .message.assistant .message-content{padding-top:2px;}
+  .chat-page .composer{border-color:var(--line);border-radius:16px;padding:13px 15px 11px;}
+  .chat-page .composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg),0 5px 18px rgba(21,31,53,.06);}
+  .chat-page .composer textarea{font:inherit;font-size:14px;min-height:48px;}
+  .chat-page .attach-button{border:1px solid transparent;}
+  .chat-page .attach-button:hover{border-color:var(--line);}
+  .chat-page .chat-controls select{padding:0 10px;}
+  .chat-page .send-button{width:38px;height:38px;border-radius:10px;}
+  .chat-page .composer-hint{font-size:11px;margin-top:9px;}
+  .chat-page .files-panel{background:#fbfaf8;border-radius:12px;padding:14px 16px;}
+  .chat-page .status-pill{font-size:10.5px;padding:4px 9px;}
+  .chat-page .history-head h1{font-size:22px;}
+  .chat-page .history-head p{font-size:12.5px;line-height:1.45;}
+  .chat-page .conversation-link{padding:11px 12px;}
+  .chat-page .conversation-title{font-size:13.5px;}
+  .chat-page .primary-button{min-height:40px;}
+  .chat-page .history-toggle{width:32px;height:32px;font-size:18px;}
+  .chat-page .new-chat-form select{min-height:42px;}
+  .chat-page :focus-visible{outline-offset:3px;}
+  @media(max-width:900px){
+    .chat-page .chat-workspace{grid-template-columns:250px minmax(0,1fr);}
+    .chat-page .chat-workspace.sidebar-collapsed{grid-template-columns:64px minmax(0,1fr);}
+    .chat-page .chat-header{padding:12px 18px;}
+    .chat-page .chat-scroll{padding:24px 16px 18px;}
+    .chat-page .welcome{margin-top:5vh;}
+  }
+  @media(max-width:700px){
+    .chat-page{height:100dvh;min-height:0;overflow:hidden;flex-direction:column;}
+    .chat-page .sidebar{position:relative;inset:auto;width:100%;height:54px;min-height:54px;flex-direction:row;overflow-x:auto;overflow-y:hidden;z-index:110;}
+    .chat-page .sidebar-brand{display:none;}
+    .chat-page .sidebar-nav{display:flex;align-items:center;gap:3px;flex:1;min-width:0;overflow-x:auto;padding:5px 7px;}
+    .chat-page .nav-item{flex:0 0 auto;padding:8px 10px;border-radius:7px;font-size:11px;gap:6px;}
+    .chat-page .nav-item.active::before{display:none;}
+    .chat-page .nav-item svg{width:14px;height:14px;}
+    .chat-page .sidebar-footer{flex:0 0 auto;padding:5px 8px;border:0;gap:6px;}
+    .chat-page .sidebar-avatar,.chat-page .sidebar-logout{display:none;}
+    .chat-page .sidebar-username{font-size:10px;max-width:70px;}
+    .chat-page .main-content{height:calc(100dvh - 54px);min-height:0;margin:0;width:100%;overflow:hidden;}
+    .chat-page .chat-workspace,.chat-page .chat-workspace.sidebar-collapsed{display:flex;flex-direction:column;height:100%;min-height:0;}
+    .chat-page .chat-history{flex:0 0 auto;min-height:0;max-height:178px;border-right:0;border-bottom:1px solid var(--line);}
+    .chat-page .history-head{padding:9px 13px 5px;align-items:center;}
+    .chat-page .history-head h1{font-size:17px;}
+    .chat-page .history-head p{font-size:11px;margin-top:0;}
+    .chat-page .history-toggle{display:none;}
+    .chat-page .new-chat-form{grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px;padding:5px 10px 7px;}
+    .chat-page .new-chat-form label{grid-column:1/-1;font-size:9px;}
+    .chat-page .new-chat-form select{height:36px;min-height:36px;font-size:12px;}
+    .chat-page .primary-button{min-height:36px;padding:7px 10px;font-size:11px;}
+    .chat-page .history-list{display:flex;flex:0 0 auto;gap:6px;overflow-x:auto;overflow-y:hidden;padding:5px 9px 8px;scrollbar-width:thin;}
+    .chat-page .history-label,.chat-page .history-empty{display:none;}
+    .chat-page .conversation-link{flex:0 0 172px;min-width:0;margin:0;padding:7px 9px;}
+    .chat-page .conversation-title{font-size:12px;}
+    .chat-page .conversation-project{font-size:10px;}
+    .chat-page .chat-main{flex:1;min-height:0;height:auto;}
+    .chat-page .chat-header{min-height:56px;padding:8px 12px;gap:8px;}
+    .chat-page .chat-heading h2{font-size:15px;}
+    .chat-page .chat-heading p{font-size:10.5px;}
+    .chat-page .header-actions{gap:5px;}
+    .chat-page .header-action{padding:7px 9px;font-size:11px;}
+    .chat-page .header-action .action-label{display:inline;}
+    .chat-page .chat-scroll{min-height:0;padding:17px 11px 12px;}
+    .chat-page .chat-inner{width:100%;}
+    .chat-page .welcome{margin:5vh auto 20px;max-width:460px;padding:0 4px;}
+    .chat-page .welcome h2{font-size:24px;}
+    .chat-page .welcome p{font-size:13px;}
+    .chat-page .welcome-prompts{grid-template-columns:1fr;gap:7px;margin-top:18px;}
+    .chat-page .welcome-prompt{min-height:0;display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:9px;padding:9px 10px;}
+    .chat-page .welcome-prompt-icon{grid-row:span 2;}
+    .chat-page .welcome-prompt strong{font-size:11px;}
+    .chat-page .welcome-prompt span{font-size:10.5px;}
+    .chat-page .message{gap:8px;margin-bottom:19px;}
+    .chat-page .message-avatar{width:27px;height:27px;flex-basis:27px;font-size:10px;}
+    .chat-page .message-body{max-width:90%;}
+    .chat-page .message-content{font-size:13px;line-height:1.6;}
+    .chat-page .message.user .message-content{padding:9px 11px;}
+    .chat-page .composer-wrap{padding:0 9px max(9px,env(safe-area-inset-bottom));}
+    .chat-page .composer{padding:10px 11px 8px;border-radius:14px;}
+    .chat-page .composer textarea{min-height:42px;font-size:16px;}
+    .chat-page .composer-bottom{gap:6px;}
+    .chat-page .composer-tools{gap:4px;}
+    .chat-page .attach-button{font-size:11px;padding:7px 6px;}
+    .chat-page .chat-controls select{max-width:140px;height:34px;font-size:10px;}
+    .chat-page .send-button{width:36px;height:36px;flex:0 0 36px;}
+    .chat-page .composer-hint{font-size:9px;line-height:1.4;margin-top:6px;padding:0 8px;}
+    .chat-page .files-panel{padding:10px 11px;margin-bottom:16px;}
+    .chat-page .file-row{gap:7px;font-size:11px;}
+    .chat-page .file-error{max-width:180px;overflow-wrap:anywhere;}
+    .chat-page .file-name{max-width:180px;}
+  }
+  @media(max-width:380px){
+    .chat-page .nav-item{padding:7px 8px;font-size:10px;}
+    .chat-page .sidebar-footer{display:none;}
+    .chat-page .header-action{padding:6px 7px;}
+    .chat-page .chat-header{padding-inline:9px;}
+    .chat-page .chat-heading h2{font-size:14px;}
+  }
+  @media(max-height:650px) and (max-width:700px){
+    .chat-page .chat-history{max-height:145px;}
+    .chat-page .history-head{padding-top:5px;}
+    .chat-page .new-chat-form{padding-top:3px;padding-bottom:4px;}
+    .chat-page .welcome{margin-top:2vh;}
+    .chat-page .welcome-prompts{margin-top:12px;}
+    .chat-page .welcome-prompt{padding:7px 9px;}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .chat-page *, .chat-page *::before, .chat-page *::after{scroll-behavior:auto!important;transition:none!important;animation:none!important;}
+  }
+  .chat-workspace.sidebar-collapsed{grid-template-columns:64px minmax(0,1fr);}
+  .sidebar-collapsed .history-head{padding:14px 18px;}
+  .sidebar-collapsed .history-heading,.sidebar-collapsed .new-chat-form,.sidebar-collapsed .history-label,.sidebar-collapsed .conversation-project,.sidebar-collapsed .history-empty{display:none;}
+  .sidebar-collapsed .history-list{padding:10px 6px;}
+  .sidebar-collapsed .conversation-link{padding:8px 4px;text-align:center;}
+  .sidebar-collapsed .conversation-title{font-size:0;}
+  .sidebar-collapsed .conversation-title::before{content:attr(data-initial);display:grid;place-items:center;width:34px;height:34px;margin:auto;border-radius:50%;background:#e8e6df;color:var(--ink-2);font-size:13px;font-weight:700;}
+  @media(max-width:900px){.chat-workspace{grid-template-columns:235px minmax(0,1fr)}.chat-header{padding:13px 16px}.header-action .action-label{display:none}}
+  @media(max-width:680px){
+    .chat-workspace{display:flex;flex-direction:column;height:auto;min-height:calc(100vh - 20px)}
+    .chat-workspace.sidebar-collapsed{display:flex;flex-direction:column}
+    .sidebar-collapsed .history-head{padding:13px 14px 8px}
+    .sidebar-collapsed .history-heading,.sidebar-collapsed .new-chat-form,.sidebar-collapsed .history-label,.sidebar-collapsed .history-empty{display:block}
+    .sidebar-collapsed .history-heading{min-width:0}
+    .sidebar-collapsed .new-chat-form{display:grid}
+    .sidebar-collapsed .conversation-project{display:block}
+    .sidebar-collapsed .conversation-title{font-size:13px}
+    .sidebar-collapsed .conversation-title::before{display:none}
+    .history-toggle{display:none;}
+    .chat-history{border-right:0;border-bottom:1px solid var(--line);max-height:220px}
+    .history-head{padding:13px 14px 8px}.history-head h1{font-size:18px}
+    .new-chat-form{grid-template-columns:minmax(0,1fr) auto;align-items:end;padding:9px 12px}
+    .new-chat-form label{grid-column:1/-1}
+    .history-list{display:flex;overflow-x:auto;gap:6px;padding:7px 10px}
+    .history-label,.history-empty{display:none}
+    .conversation-link{min-width:170px;margin:0}
+    .chat-main{height:calc(100vh - 240px);min-height:480px}
+    .chat-header{min-height:58px}.chat-scroll{padding:18px 12px}
+    .composer-wrap{padding:0 10px 11px}.message-body{max-width:88%}
+  }
+
+  /* Loader and typing indicators */
+  .typing-indicator {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 18px;
+    background: #f8f7f2;
+    border-radius: 14px;
+    width: fit-content;
+    font-size: 13.5px;
+    color: var(--muted);
+    margin: 4px 0 24px 42px;
+  }
+  .typing-dots {
+    display: flex;
+    gap: 5px;
+  }
+  .typing-dots span {
+    height: 6px;
+    width: 6px;
+    background: #888;
+    border-radius: 50%;
+    animation: typingBounce 1.4s infinite ease-in-out;
+  }
+  .typing-dots span:nth-child(2) { animation-delay: 160ms; }
+  .typing-dots span:nth-child(3) { animation-delay: 320ms; }
+  @keyframes typingBounce {
+    0%, 80%, 100% { transform: scale(0.4); }
+    40% { transform: scale(1); }
+  }
+  .send-spinner {
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .message.pending-assistant .message-content {
+    opacity: 0.75;
+    font-style: italic;
+  }
+{% endblock %}
+
+{% block content %}
+<div class="chat-workspace">
+  <aside class="chat-history" aria-label="Chat conversations">
+    <div class="history-head">
+      <div class="history-heading">
+        <h1>CashProof Chat</h1>
+        <p>Ask questions about your project data.</p>
+      </div>
+      <button class="history-toggle" type="button" id="toggle-history" aria-label="Collapse chat sidebar" aria-expanded="true" title="Collapse chat sidebar">‹</button>
+    </div>
+    <form method="post" class="new-chat-form">
+      {% csrf_token %}
+      <input type="hidden" name="create_chat" value="1">
+      <label for="new-chat-project">Start a chat for</label>
+      <select id="new-chat-project" name="project_id" required {% if not projects %}disabled{% endif %}>
+        {% for project in projects %}
+          <option value="{{ project.id }}" {% if default_chat_project_id == project.id %}selected{% endif %}>{{ project.name }}</option>
+        {% endfor %}
+      </select>
+      <button class="primary-button" type="submit" {% if not projects %}disabled{% endif %}>＋ New chat</button>
+    </form>
+    <div class="history-list">
+      <div class="history-label">Recent chats</div>
+      {% for conversation in conversations %}
+        <a class="conversation-link {% if selected_conversation.id == conversation.id %}active{% endif %}" href="{% url 'chat_workspace' %}?conversation={{ conversation.id }}" title="{{ conversation.title }}" data-project-id="{{ conversation.project_id }}" {% if conversation.project_id != default_chat_project_id %}hidden{% endif %} data-initial="{{ conversation.title|slice:':1'|upper }}">
+          <div class="conversation-title" data-initial="{{ conversation.title|slice:':1'|upper }}">{{ conversation.title }}</div>
+          <div class="conversation-project">{{ conversation.project.name }} · {{ conversation.updated_at|date:"M j, Y" }}</div>
+        </a>
+      {% empty %}
+        <div class="history-empty">Your conversations will appear here.</div>
+      {% endfor %}
+      <div class="history-empty" id="project-chat-empty" aria-live="polite" hidden>No chats for this project yet.</div>
+      {% if not projects %}
+        <div class="history-empty">Create a project in Project Workspace to start chatting.</div>
+      {% endif %}
+    </div>
+  </aside>
+
+  <main class="chat-main" {% if selected_conversation %}data-processing="{% if is_processing %}true{% else %}false{% endif %}" data-status-url="{% url 'chat_conversation_status' selected_conversation.id %}"{% endif %}>
+    {% if selected_conversation %}
+      <header class="chat-header">
+        <div class="chat-heading">
+          <h2>{{ selected_conversation.title }}</h2>
+          <p>{{ selected_conversation.project.name }} · Project-wide analyzed data</p>
+        </div>
+        <div class="header-actions">
+          <a class="header-action" href="{% url 'project_detail' selected_conversation.project.id %}" title="Open project workspace">
+            <span>↗</span><span class="action-label">Project</span>
+          </a>
+          <a class="header-action" href="{% url 'download_report' selected_conversation.project.id %}" title="Download Excel report for all analyzed data in this project">
+            <span>↓</span><span class="action-label">Excel</span>
+          </a>
+        </div>
+      </header>
+      <section class="chat-scroll" id="chat-scroll">
+        <div class="chat-inner">
+          {% if unattached_uploads %}
+            <section class="files-panel" aria-label="Files uploaded in this chat">
+              <div class="files-heading">
+                <strong>Earlier files in this chat</strong>
+                <span>{{ unattached_uploads|length }} file{{ unattached_uploads|length|pluralize }}</span>
+              </div>
+              {% for upload in unattached_uploads %}
+                <div class="file-row">
+                  <div class="file-icon" aria-hidden="true">▤</div>
+                  <div class="file-details">
+                    <span class="file-name" title="{{ upload.filename }}">{{ upload.filename }}</span>
+                    {% if upload.error_message %}<span class="file-error">{{ upload.error_message|truncatechars:180 }}</span>{% endif %}
+                  </div>
+                  <span class="status-pill {{ upload.status|lower }}">{{ upload.get_status_display }}</span>
+                </div>
+              {% endfor %}
+            </section>
+          {% endif %}
+          {% for chat_message in messages_for_chat %}
+            <article class="message {% if chat_message.role == 'REVIEWER' %}user{% else %}assistant{% endif %}">
+              <div class="message-avatar">{% if chat_message.role == 'REVIEWER' %}{{ request.user.username|slice:":1"|upper }}{% else %}C{% endif %}</div>
+              <div class="message-body">
+                <div class="message-meta">{% if chat_message.role == 'REVIEWER' %}You{% else %}CashProof{% endif %} · {{ chat_message.created_at|date:"M j, g:i A" }}</div>
+                <div class="message-content">{{ chat_message.content|readable_chat }}</div>
+                {% if chat_message.show_report_link %}
+                  <a class="message-report-link" href="{% url 'download_report' selected_conversation.project.id %}?batch_id={{ chat_message.batch_id }}" title="Download the Excel report for these files">
+                    <span aria-hidden="true">↓</span> Export report
+                  </a>
+                {% endif %}
+                {% if chat_message.attachments.all %}
+                  <div class="message-attachments" aria-label="Documents attached to this message">
+                    {% for upload in chat_message.attachments.all %}
+                      <div class="message-attachment">
+                        <div class="file-icon" aria-hidden="true">▤</div>
+                        <div class="file-details">
+                          <span class="file-name" title="{{ upload.filename }}">{{ upload.filename }}</span>
+                          {% if upload.error_message %}<span class="message-attachment-error">{{ upload.error_message|truncatechars:180 }}</span>{% endif %}
+                        </div>
+                        <span class="status-pill {{ upload.status|lower }}">{{ upload.get_status_display }}</span>
+                      </div>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+              </div>
+            </article>
+          {% empty %}
+            <div class="welcome">
+              <div class="welcome-mark" aria-hidden="true">✦</div>
+              <h2>What would you like to review?</h2>
+              <p>Ask in plain language. CashProof can explain your numbers, look for transfers, or help check an uploaded statement.</p>
+              <div class="welcome-prompts" aria-label="Suggested questions">
+                <button class="welcome-prompt" type="button" onclick="useChatPrompt('Summarize the cash flow for this project.')">
+                  <span class="welcome-prompt-icon" aria-hidden="true">$</span>
+                  <strong>Summarize cash flow</strong>
+                  <span>Get a simple overview of deposits and payments.</span>
+                </button>
+                <button class="welcome-prompt" type="button" onclick="useChatPrompt('Check the project for interbank transfers and explain any uncertain matches.')">
+                  <span class="welcome-prompt-icon" aria-hidden="true">↔</span>
+                  <strong>Check account transfers</strong>
+                  <span>Find transfers between accounts and review uncertain matches.</span>
+                </button>
+                <button class="welcome-prompt" type="button" onclick="useChatPrompt('Look for missing or duplicate transactions in the latest uploaded statement.')">
+                  <span class="welcome-prompt-icon" aria-hidden="true">✓</span>
+                  <strong>Review transactions</strong>
+                  <span>Look for missing or duplicate entries in your documents.</span>
+                </button>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+      <div class="composer-wrap">
+        <form method="post" enctype="multipart/form-data" class="composer" id="chat-composer"
+              data-upload-start-url="{% url 'chat_upload_start' project_id=selected_conversation.project_id %}"
+              data-upload-chunk-url="{% url 'chat_upload_chunk' project_id=selected_conversation.project_id %}">
+          {% csrf_token %}
+          <input type="hidden" name="send_chat" value="1">
+          <input type="hidden" name="conversation_id" value="{{ selected_conversation.id }}">
+          <input type="hidden" name="project" value="{{ selected_conversation.project.id }}">
+          <input type="hidden" name="chunk_manifest" id="chat-chunk-manifest">
+          <div class="selected-files" id="selected-files" hidden></div>
+          <div class="chat-error" id="chat-error" role="alert" hidden></div>
+          <div class="upload-status" id="upload-status" hidden></div>
+          <textarea id="chat-message" name="message" rows="1" aria-label="Message CashProof" placeholder="Message CashProof..." required></textarea>
+          <div class="composer-bottom">
+            <div class="composer-tools">
+              <label class="attach-button" for="chat-files">
+                <span aria-hidden="true">＋</span> Attach files
+                <input id="chat-files" type="file" name="file" multiple accept=".pdf,.csv,.xlsx,.xls">
+              </label>
+              <div class="chat-controls">
+                <label class="sr-only" for="chat-source-type">Document type</label>
+                <select id="chat-source-type" name="source_type" aria-label="Document type">
+                  <option value="STATEMENT">Bank statement</option>
+                  <option value="RECONCILIATION">Reconciliation</option>
+                </select>
+              </div>
+            </div>
+            <button type="submit" class="send-button" id="chat-send" aria-label="Send message" title="Send message">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+            </button>
+          </div>
+        </form>
+        <div class="composer-hint">Ask in plain language or attach a PDF, CSV, or Excel file. Check important figures against the original document.</div>
+      </div>
+    {% else %}
+      <section class="chat-scroll">
+        <div class="chat-inner">
+          <div class="welcome">
+            <div class="welcome-mark" aria-hidden="true">✦</div>
+            {% if projects %}
+              <h2>Your project-aware assistant</h2>
+              <p>Choose your project from the list on the left, then select <strong>New chat</strong>. You can ask questions in plain language or attach your bank statement or reconciliation.</p>
+            {% else %}
+              <h2>Create a project to begin</h2>
+              <p>Chat is scoped to your CashProof project data. Create a project in Project Workspace, then start a conversation here.</p>
+              <a class="empty-chat-link" href="{% url 'project_workspace' %}">Open Project Workspace →</a>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+    {% endif %}
+  </main>
+</div>
+{% endblock %}
+
+{% block extra_body %}
+<script>
+(() => {
+  window.useChatPrompt = prompt => {
+    const input=document.getElementById('chat-message');
+    if(!input)return;
+    input.value=prompt;
+    input.focus();
+    input.dispatchEvent(new Event('input'));
+  };
+  const workspace=document.querySelector('.chat-workspace');
+  const projectSelect=document.getElementById('new-chat-project');
+  if(projectSelect){
+    const chatLinks=Array.from(document.querySelectorAll('.conversation-link[data-project-id]'));
+    const projectEmpty=document.getElementById('project-chat-empty');
+    const filterChats=()=>{
+      let visibleChats=0;
+      chatLinks.forEach(link=>{
+        const matches=link.dataset.projectId===projectSelect.value;
+        link.hidden=!matches;
+        if(matches)visibleChats++;
+      });
+      if(projectEmpty)projectEmpty.hidden=!chatLinks.length||visibleChats>0;
+    };
+    projectSelect.addEventListener('change',filterChats);
+    filterChats();
+  }
+  const toggle=document.getElementById('toggle-history');
+  if(workspace&&toggle){
+    toggle.addEventListener('click',()=>{
+      const collapsed=workspace.classList.toggle('sidebar-collapsed');
+      toggle.textContent=collapsed?'›':'‹';
+      toggle.setAttribute('aria-expanded',String(!collapsed));
+      toggle.setAttribute('aria-label',collapsed?'Expand chat sidebar':'Collapse chat sidebar');
+      toggle.title=collapsed?'Expand chat sidebar':'Collapse chat sidebar';
+    });
+  }
+  const main=document.querySelector('.chat-main');
+  if(main&&main.dataset.processing==='true'){
+    const statusUrl=main.dataset.statusUrl;
+    const timer=setInterval(async()=>{
+      try{
+        const response=await fetch(statusUrl,{credentials:'same-origin'});
+        if(!response.ok)return;
+        const status=await response.json();
+        if(!status.is_processing){clearInterval(timer);window.location.reload();}
+      }catch(error){console.error('Could not refresh chat processing status.',error);}
+    },2500);
+  }
+
+  const form=document.getElementById('chat-composer');
+  if(!form)return;
+  const input=document.getElementById('chat-files');
+  const fileList=document.getElementById('selected-files');
+  const message=document.getElementById('chat-message');
+  const errorBox=document.getElementById('chat-error');
+  const status=document.getElementById('upload-status');
+  const send=document.getElementById('chat-send');
+  const manifestInput=document.getElementById('chat-chunk-manifest');
+  const filesUrl=form.dataset.uploadStartUrl;
+  const chunkUrl=form.dataset.uploadChunkUrl;
+  let selectedFiles=[];
+  let uploadId=null;
+  const formatSize=size=>size<1024?`${size} B`:size<1048576?`${Math.round(size/1024)} KB`:`${(size/1048576).toFixed(1)} MB`;
+  const newUploadId=()=>{
+    if(window.crypto&&window.crypto.randomUUID)return window.crypto.randomUUID();
+    const bytes=window.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+    const hex=Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+    return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+  };
+  const syncInput=()=>{
+    const transfer=new DataTransfer();
+    selectedFiles.forEach(file=>transfer.items.add(file));
+    input.files=transfer.files;
+  };
+  const renderFiles=()=>{
+    fileList.replaceChildren();fileList.hidden=!selectedFiles.length;
+    selectedFiles.forEach((file,index)=>{
+      const chip=document.createElement('span');chip.className='selected-file';
+      const name=document.createElement('span');name.textContent=`${file.name} · ${formatSize(file.size)}`;
+      const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label',`Remove ${file.name}`);
+      remove.addEventListener('click',()=>{selectedFiles.splice(index,1);uploadId=null;syncInput();renderFiles();});
+      chip.append(name,remove);fileList.appendChild(chip);
+    });
+  };
+  input.addEventListener('change',()=>{
+    uploadId=null;
+    Array.from(input.files).forEach(file=>{
+      if(!selectedFiles.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))selectedFiles.push(file);
+    });
+    syncInput();renderFiles();errorBox.hidden=true;
+  });
+  const csrf=form.querySelector('[name=csrfmiddlewaretoken]').value;
+  async function uploadFiles(){
+    if(!uploadId)uploadId=newUploadId();
+    const metadata=selectedFiles.map(file=>({name:file.name,size:file.size}));
+    const started=await fetch(filesUrl,{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json','X-CSRFToken':csrf},
+      body:JSON.stringify({upload_id:uploadId,files:metadata})
+    });
+    if(!started.ok){
+      let detail='';try{detail=(await started.json()).error||'';}catch(error){}
+      throw new Error(detail||`Could not start upload (HTTP ${started.status}).`);
+    }
+    const chunkSize=512*1024;
+    let completed=0;
+    const total=selectedFiles.reduce((sum,file)=>sum+Math.ceil(file.size/chunkSize),0);
+    for(let fileIndex=0;fileIndex<selectedFiles.length;fileIndex++){
+      const file=selectedFiles[fileIndex],count=Math.ceil(file.size/chunkSize);let next=0;
+      const worker=async()=>{
+        while(next<count){
+          const chunkIndex=next++;
+          const chunk=file.slice(chunkIndex*chunkSize,Math.min(file.size,(chunkIndex+1)*chunkSize));
+          const response=await fetch(chunkUrl,{
+            method:'POST',body:chunk,credentials:'same-origin',
+            headers:{
+              'Content-Type':'application/octet-stream','X-CSRFToken':csrf,
+              'X-Chat-Upload-Id':uploadId,'X-Chat-File-Index':String(fileIndex),
+              'X-Chat-Chunk-Index':String(chunkIndex)
+            }
+          });
+          if(!response.ok)throw new Error(`Upload chunk rejected (HTTP ${response.status}).`);
+          completed++;status.textContent=`Uploading file ${fileIndex+1} of ${selectedFiles.length} · ${Math.round(completed/total*100)}%`;
+        }
+      };
+      await Promise.all(Array.from({length:Math.min(4,count)},worker));
+    }
+    return uploadId;
+  }
+  message.addEventListener('input',()=>{
+    message.style.height='auto';message.style.height=`${Math.min(message.scrollHeight,160)}px`;
+  });
+  message.addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();form.requestSubmit();}
+  });
+    form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(!form.reportValidity())return;
+
+    const originalValue = message.value;
+    const userMessage = originalValue.trim();
+    if(!userMessage && !selectedFiles.length) return;
+
+    errorBox.hidden=true;
+    status.hidden=true;
+    send.disabled=true;
+    message.disabled=true;
+
+    // Capture FormData *while textarea still holds the value*, then explicitly set
+    // the message to guarantee server receives it (fixes "message not there on send").
+    // Clear input immediately after for optimistic UX.
+    const data = new FormData(form);
+    data.set('message', originalValue);
+    message.value = '';
+
+    // Show immediate loader in send button (using DOM to avoid innerHTML)
+    const originalSendContent = Array.from(send.childNodes);
+    const spinnerSVG = document.createElementNS('https://www.w3.org/2000/svg', 'svg');
+    spinnerSVG.setAttribute('width', '18');
+    spinnerSVG.setAttribute('height', '18');
+    spinnerSVG.setAttribute('viewBox', '0 0 24 24');
+    spinnerSVG.setAttribute('fill', 'none');
+    spinnerSVG.setAttribute('stroke', 'currentColor');
+    spinnerSVG.setAttribute('stroke-width', '3');
+    spinnerSVG.setAttribute('stroke-linecap', 'round');
+    spinnerSVG.classList.add('send-spinner');
+
+    const circle = document.createElementNS('https://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '12');
+    circle.setAttribute('cy', '12');
+    circle.setAttribute('r', '10');
+    circle.setAttribute('opacity', '0.3');
+    spinnerSVG.appendChild(circle);
+
+    const path = document.createElementNS('https://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M12 2v4');
+    spinnerSVG.appendChild(path);
+
+    // Clear and add spinner
+    while (send.firstChild) send.removeChild(send.firstChild);
+    send.appendChild(spinnerSVG);
+
+    const scrollArea = document.getElementById('chat-scroll');
+    const chatInner = scrollArea ? scrollArea.querySelector('.chat-inner') : null;
+
+    // Optimistic UI: show user message immediately
+    let tempUserMsg = null;
+    if(userMessage && chatInner){
+      tempUserMsg = document.createElement('article');
+      tempUserMsg.className = 'message user';
+
+      const avatar = document.createElement('div');
+      avatar.className = 'message-avatar';
+      avatar.textContent = 'U';  // Consistent user initial (template uses username slice)
+
+      const body = document.createElement('div');
+      body.className = 'message-body';
+
+      const meta = document.createElement('div');
+      meta.className = 'message-meta';
+      meta.style.cssText = 'text-align:right;margin-right:2px;';
+      meta.textContent = `You · just now`;
+
+      const content = document.createElement('div');
+      content.className = 'message-content';
+      content.style.cssText = 'background:#f3f2ed;border:1px solid #d5d3c9;padding:11px 14px;border-radius:14px 4px 14px 14px;white-space:pre-wrap;';
+      content.textContent = userMessage;  // Safe textContent prevents XSS
+
+      body.append(meta, content);
+      tempUserMsg.append(avatar, body);  // Match template DOM order (avatar first)
+      chatInner.appendChild(tempUserMsg);
+      scrollArea.scrollTop = scrollArea.scrollHeight;
+    }
+
+    // Add temporary "typing" indicator right after
+    let tempTyping = null;
+    if(chatInner){
+      tempTyping = document.createElement('article');
+      tempTyping.className = 'message assistant pending-assistant';
+
+      const avatar = document.createElement('div');
+      avatar.className = 'message-avatar';
+      avatar.textContent = 'C';
+
+      const body = document.createElement('div');
+      body.className = 'message-body';
+
+      const meta = document.createElement('div');
+      meta.className = 'message-meta';
+      meta.textContent = 'CashProof · just now';
+
+      const content = document.createElement('div');
+      content.className = 'message-content';
+
+      const typingDiv = document.createElement('div');
+      typingDiv.className = 'typing-indicator';
+
+      const typingText = document.createElement('span');
+      typingText.textContent = 'Analyzing project data...';
+      typingDiv.appendChild(typingText);
+
+      const dotsContainer = document.createElement('div');
+      dotsContainer.className = 'typing-dots';
+      for (let i = 0; i < 3; i++) {
+        const dot = document.createElement('span');
+        dotsContainer.appendChild(dot);
+      }
+      typingDiv.appendChild(dotsContainer);
+
+      content.appendChild(typingDiv);
+      body.append(meta, content);
+      tempTyping.append(avatar, body);
+      chatInner.appendChild(tempTyping);
+      scrollArea.scrollTop = scrollArea.scrollHeight;
+    }
+
+    try{
+      if(selectedFiles.length){
+        const completedUploadId=await uploadFiles();
+        data.delete('file');data.set('chunk_manifest',completedUploadId);
+      }
+      const response=await fetch(form.action||window.location.href,{method:'POST',body:data,credentials:'same-origin'});
+      if(!response.ok){
+        let detail='';try{detail=(await response.json()).error||'';}catch(error){}
+        throw new Error(detail||`Could not send this message (HTTP ${response.status}).`);
+      }
+      manifestInput.value='';
+      window.location.assign(response.url||window.location.href);
+    }catch(uploadError){
+      errorBox.textContent=uploadError.message||'Could not send this message. Check your connection and try again.';
+      errorBox.hidden=false;
+      // Remove temporary messages on error
+      if(tempUserMsg && tempUserMsg.parentNode) tempUserMsg.parentNode.removeChild(tempUserMsg);
+      if(tempTyping && tempTyping.parentNode) tempTyping.parentNode.removeChild(tempTyping);
+    }finally{
+      status.hidden=true;
+      send.disabled=false;
+      message.disabled=false;
+      // Restore original send icon (DOM-based, no innerHTML)
+      while (send.firstChild) send.removeChild(send.firstChild);
+      originalSendContent.forEach(node => {
+        send.appendChild(node.cloneNode(true));
+      });
+      if(message.value === '') message.value = userMessage; // restore if needed
+      message.focus();
+    }
+  });
+
+  // Ensure scroll to bottom on initial load (in case of new messages)
+  const scrollArea = document.getElementById('chat-scroll');
+  if(scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+})();
+</script>
+{% endblock %}

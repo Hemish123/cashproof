@@ -124,6 +124,9 @@
       </div>
     </div>
     <div class="page-header-actions">
+      <a href="{% url 'chat_workspace' %}?project_id={{ project.id }}" class="btn primary" id="open-project-chat-btn">
+        Chat with Cash Proof
+      </a>
       <button type="button" class="btn" id="edit-project-btn"
         onclick="document.getElementById('editProjectModal').classList.add('active')">
         Edit project
@@ -234,30 +237,32 @@
 <div class="modal-overlay" id="addAccountModal">
   <div class="modal-box">
     <div class="modal-head">
-      <h2>Add bank account</h2>
+      <h2>Add bank accounts</h2>
       <button type="button" class="modal-close" id="close-add-modal"
         onclick="document.getElementById('addAccountModal').classList.remove('active')">x</button>
     </div>
-    <form method="POST">
+    <form method="POST" id="manual-account-form">
       {% csrf_token %}
-      <!-- <div class="field">
-        <label>Account holder name</label>
-        <input type="text" name="account_holder" placeholder="Full name on the account"
-          value="{{ account_form.account_holder.value|default:'' }}">
-      </div> -->
-      <div class="field">
-        <label>Bank name <span style="color:var(--accent)">*</span></label>
-        <input type="text" name="bank_name" placeholder="e.g. First National, Chase"
-          value="{{ account_form.bank_name.value|default:'' }}" required>
+      <p class="modal-hint">Add one or more accounts. Remove unused rows before saving.</p>
+      <div class="account-entry-rows" id="manual-account-rows" aria-live="polite">
+        <div class="account-entry-row">
+          <div class="field">
+            <label>Bank name <span style="color:var(--accent)">*</span>
+              <input type="text" name="bank_name" placeholder="e.g. First National, Chase" required>
+            </label>
+          </div>
+          <div class="field">
+            <label>Account number <span style="color:var(--accent)">*</span>
+              <input type="text" name="account_number" placeholder="Full account number" required>
+            </label>
+          </div>
+          <button type="button" class="account-entry-remove" aria-label="Remove this account row" title="Remove this account row" disabled>&times;</button>
+        </div>
       </div>
-      <div class="field">
-        <label>Account number <span style="color:var(--accent)">*</span></label>
-        <input type="text" name="account_number" placeholder="Full account number"
-          value="{{ account_form.account_number.value|default:'' }}" required>
-      </div>
+      <button type="button" class="btn add-account-row-button" id="add-manual-account-row">+ Add another account</button>
       <div class="modal-actions">
         <button type="button" class="btn" onclick="document.getElementById('addAccountModal').classList.remove('active')">Cancel</button>
-        <button type="submit" name="add_account" class="btn primary" id="save-add-account-btn">Add account</button>
+        <button type="submit" name="add_account" class="btn primary" id="save-add-account-btn">Save accounts</button>
       </div>
     </form>
   </div>

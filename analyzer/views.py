@@ -1,24 +1,234 @@
 from django.shortcuts import render, redirect, get_object_or_404
-from django.http import HttpResponse, Http404
+from django.http import HttpResponse, Http404, JsonResponse
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Sum
+from django.views.decorators.http import require_POST
+from django.core.files import File
+from django.utils.text import get_valid_filename
 from decimal import Decimal
+from pathlib import Path
 import tempfile
 import os
+import json
+import math
+import shutil
+import time
+import uuid
 import threading
-from django.db import connections
-from django.http import JsonResponse
+import logging
+from django.db import connections, transaction as db_transaction
 from django.contrib.auth.models import User
 from django.conf import settings
-from .models import StatementUpload, BankAccount, Transaction, Project
+from django.utils import timezone
+from .models import (
+    AnalysisBatch, BankAccount, ChatConversation, Project, ProjectChatMessage,
+    StatementUpload, Transaction,
+)
 from .forms import StatementUploadForm, ProjectForm, BankAccountForm
 from .parsers.manager import process_statement
 from .services import detect_interbank_transactions
 from .reports import generate_excel_report
 import concurrent.futures
 
-def process_batch_in_background(upload_ids, project_id=None, batch_id=None):
+logger = logging.getLogger(__name__)
+
+CHAT_UPLOAD_CHUNK_SIZE = 512 * 1024
+CHAT_UPLOAD_MAX_FILES = 50
+CHAT_UPLOAD_MAX_FILE_SIZE = 250 * 1024 * 1024
+CHAT_UPLOAD_MAX_TOTAL_SIZE = 1024 * 1024 * 1024
+CHAT_UPLOAD_STAGING_ROOT = Path(tempfile.gettempdir()) / 'cashproof-chat-uploads'
+CHAT_UPLOAD_ALLOWED_EXTENSIONS = {'.pdf', '.csv', '.xlsx', '.xls'}
+
+
+def _chat_upload_directory(user_id, project_id, upload_id):
+    return CHAT_UPLOAD_STAGING_ROOT / str(user_id) / str(project_id) / upload_id.hex
+
+
+def _cleanup_expired_chat_uploads():
+    if not CHAT_UPLOAD_STAGING_ROOT.exists():
+        return
+
+    expired_before = time.time() - 24 * 60 * 60
+    for user_directory in CHAT_UPLOAD_STAGING_ROOT.iterdir():
+        if not user_directory.is_dir():
+            continue
+        for project_directory in user_directory.iterdir():
+            if not project_directory.is_dir():
+                continue
+            for upload_directory in project_directory.iterdir():
+                if upload_directory.is_dir() and upload_directory.stat().st_mtime < expired_before:
+                    shutil.rmtree(upload_directory)
+
+
+def _validate_chat_upload_files(files):
+    if not isinstance(files, list) or not files or len(files) > CHAT_UPLOAD_MAX_FILES:
+        raise ValueError(f'Attach between 1 and {CHAT_UPLOAD_MAX_FILES} files.')
+
+    validated_files = []
+    total_size = 0
+    for expected_index, item in enumerate(files):
+        if not isinstance(item, dict):
+            raise ValueError('The uploaded file list is invalid. Please try again.')
+        try:
+            file_size = int(item['size'])
+            raw_name = str(item['name'])
+        except (TypeError, ValueError, KeyError) as error:
+            raise ValueError('The uploaded file details are invalid. Please try again.') from error
+
+        filename = get_valid_filename(raw_name.replace('\\', '/').split('/')[-1])
+        extension = Path(filename).suffix.lower()
+        if not filename or extension not in CHAT_UPLOAD_ALLOWED_EXTENSIONS:
+            raise ValueError('Choose PDF, CSV, XLS, or XLSX files and try again.')
+        if len(filename) > 100:
+            raise ValueError('File names must be 100 characters or fewer.')
+        if file_size <= 0 or file_size > CHAT_UPLOAD_MAX_FILE_SIZE:
+            raise ValueError('Each file must be no larger than 250 MB.')
+        total_size += file_size
+        validated_files.append({
+            'index': expected_index,
+            'name': filename,
+            'size': file_size,
+            'chunks': math.ceil(file_size / CHAT_UPLOAD_CHUNK_SIZE),
+        })
+
+    if total_size > CHAT_UPLOAD_MAX_TOTAL_SIZE:
+        raise ValueError('The combined upload must be no larger than 1 GB.')
+
+    return validated_files
+
+
+def _parse_chat_upload_manifest(raw_manifest, user_id, project_id):
+    try:
+        upload_id = uuid.UUID(raw_manifest)
+    except (TypeError, ValueError) as error:
+        raise ValueError('The uploaded file list is invalid. Please try again.') from error
+
+    staging_directory = _chat_upload_directory(user_id, project_id, upload_id)
+    try:
+        manifest = json.loads((staging_directory / 'manifest.json').read_text(encoding='utf-8'))
+        files = _validate_chat_upload_files(manifest['files'])
+    except (OSError, TypeError, KeyError, json.JSONDecodeError, ValueError) as error:
+        raise ValueError('The uploaded files are missing or invalid. Please attach them again.') from error
+    return upload_id, files
+
+
+def _assemble_chat_uploads(staging_directory, manifest_files):
+    assembled_files = []
+    for item in manifest_files:
+        assembled_path = staging_directory / f"assembled-{item['index']}.upload"
+        byte_count = 0
+        with assembled_path.open('wb') as assembled_file:
+            for chunk_index in range(item['chunks']):
+                chunk_path = staging_directory / str(item['index']) / f'{chunk_index}.part'
+                expected_size = min(
+                    CHAT_UPLOAD_CHUNK_SIZE,
+                    item['size'] - chunk_index * CHAT_UPLOAD_CHUNK_SIZE,
+                )
+                try:
+                    chunk_size = chunk_path.stat().st_size
+                except FileNotFoundError as error:
+                    raise ValueError('A file upload is incomplete. Please attach it again.') from error
+                if chunk_size != expected_size:
+                    raise ValueError('A file upload is incomplete. Please attach it again.')
+                with chunk_path.open('rb') as chunk_file:
+                    shutil.copyfileobj(chunk_file, assembled_file, length=CHAT_UPLOAD_CHUNK_SIZE)
+                byte_count += chunk_size
+
+        if byte_count != item['size']:
+            raise ValueError('A file upload is incomplete. Please attach it again.')
+        assembled_files.append((assembled_path, item['name']))
+
+    return assembled_files
+
+
+@login_required(login_url='login')
+@require_POST
+def chat_upload_start_api(request, project_id):
+    project = get_object_or_404(Project, id=project_id, user=request.user)
+    try:
+        payload = json.loads(request.body)
+        upload_id = uuid.UUID(payload['upload_id'])
+        files = _validate_chat_upload_files(payload['files'])
+    except (AttributeError, TypeError, ValueError, KeyError, json.JSONDecodeError) as error:
+        return JsonResponse({'error': str(error) or 'Invalid upload details.'}, status=400)
+
+    if len(files) != len(payload['files']):
+        return JsonResponse({'error': 'Invalid upload details.'}, status=400)
+
+    if files != payload['files']:
+        payload['files'] = files
+    staging_directory = _chat_upload_directory(request.user.id, project.id, upload_id)
+    manifest_path = staging_directory / 'manifest.json'
+    if manifest_path.exists():
+        try:
+            existing_manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        except (OSError, json.JSONDecodeError):
+            return JsonResponse({'error': 'This upload could not be resumed. Please start again.'}, status=409)
+        if existing_manifest != {'files': files}:
+            return JsonResponse({'error': 'This upload id is already in use.'}, status=409)
+    else:
+        _cleanup_expired_chat_uploads()
+        staging_directory.mkdir(parents=True, exist_ok=True)
+        try:
+            with manifest_path.open('x', encoding='utf-8') as manifest_file:
+                json.dump({'files': files}, manifest_file)
+        except FileExistsError:
+            return JsonResponse({'error': 'This upload was initialized concurrently. Please retry.'}, status=409)
+
+    return JsonResponse({'ok': True, 'chunk_size': CHAT_UPLOAD_CHUNK_SIZE})
+
+
+@login_required(login_url='login')
+@require_POST
+def chat_upload_chunk_api(request, project_id):
+    project = get_object_or_404(Project, id=project_id, user=request.user)
+    try:
+        upload_id = uuid.UUID(request.headers.get('X-Chat-Upload-Id', ''))
+        file_index = int(request.headers.get('X-Chat-File-Index', ''))
+        chunk_index = int(request.headers.get('X-Chat-Chunk-Index', ''))
+    except (ValueError, TypeError):
+        return JsonResponse({'error': 'Invalid upload details.'}, status=400)
+
+    staging_directory = _chat_upload_directory(request.user.id, project.id, upload_id)
+    try:
+        manifest = json.loads((staging_directory / 'manifest.json').read_text(encoding='utf-8'))
+        files = _validate_chat_upload_files(manifest['files'])
+    except (OSError, TypeError, KeyError, json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'Upload was not initialized. Please attach the files again.'}, status=400)
+
+    if file_index < 0 or file_index >= len(files):
+        return JsonResponse({'error': 'The file upload details are invalid or exceed the allowed limit.'}, status=400)
+    file_details = files[file_index]
+    if chunk_index < 0 or chunk_index >= file_details['chunks']:
+        return JsonResponse({'error': 'The file upload details are invalid or exceed the allowed limit.'}, status=400)
+
+    chunk = request.body
+    expected_size = min(
+        CHAT_UPLOAD_CHUNK_SIZE,
+        file_details['size'] - chunk_index * CHAT_UPLOAD_CHUNK_SIZE,
+    )
+    if len(chunk) != expected_size:
+        return JsonResponse({'error': 'The uploaded chunk has an invalid size.'}, status=400)
+
+    chunk_directory = staging_directory / str(file_index)
+    chunk_directory.mkdir(parents=True, exist_ok=True)
+    chunk_path = chunk_directory / f'{chunk_index}.part'
+    try:
+        with chunk_path.open('xb') as chunk_file:
+            chunk_file.write(chunk)
+    except FileExistsError:
+        if chunk_path.read_bytes() != chunk:
+            return JsonResponse({'error': 'This upload chunk conflicts with an earlier chunk.'}, status=409)
+    os.utime(staging_directory, None)
+
+    return JsonResponse({'ok': True})
+
+
+def process_batch_in_background(
+    upload_ids, project_id=None, batch_id=None,
+    conversation_id=None, assistant_message_id=None,
+):
     try:
         
 
@@ -53,9 +263,321 @@ def process_batch_in_background(upload_ids, project_id=None, batch_id=None):
             project_id = first_upload.project_id
             batch_id = first_upload.batch_id
             
-        detect_interbank_transactions(project_id=project_id, batch_id=batch_id)
+        try:
+            detect_interbank_transactions(project_id=project_id, batch_id=batch_id)
+        except Exception:
+            logger.exception("Interbank analysis failed for project %s, batch %s.", project_id, batch_id)
+            if assistant_message_id:
+                ProjectChatMessage.objects.filter(id=assistant_message_id).update(
+                    content="The files were processed, but interbank analysis failed. Please try again or contact support.",
+                    reply_pending=False,
+                )
+            return
+
+        if conversation_id and assistant_message_id:
+            from .chat_service import generate_chat_reply
+
+            try:
+                conversation = ChatConversation.objects.select_related('project').get(id=conversation_id)
+                reply = generate_chat_reply(conversation, exclude_message_id=assistant_message_id)
+                ProjectChatMessage.objects.filter(id=assistant_message_id).update(
+                    content=reply,
+                    reply_pending=False,
+                )
+            except Exception:
+                logger.exception("Could not generate a reply for chat conversation %s.", conversation_id)
+                ProjectChatMessage.objects.filter(id=assistant_message_id).update(
+                    content="Your files have finished processing, but I couldn't generate a reply. "
+                    "Please check the Claude configuration and try again.",
+                    reply_pending=False,
+                )
     finally:
         connections.close_all()
+
+
+def _create_manual_bank_accounts(project, post_data):
+    bank_names = post_data.getlist('bank_name')
+    account_numbers = post_data.getlist('account_number')
+    account_holders = post_data.getlist('account_holder')
+    if len(bank_names) != len(account_numbers):
+        return 0, "Provide both a bank name and account number for every row."
+
+    account_forms = []
+    errors = []
+    for index, (bank_name, account_number) in enumerate(
+        zip(bank_names, account_numbers), start=1
+    ):
+        account_holder = account_holders[index - 1] if index <= len(account_holders) else ''
+        if not any((bank_name.strip(), account_number.strip(), account_holder.strip())):
+            continue
+
+        account_form = BankAccountForm({
+            'bank_name': bank_name,
+            'account_number': account_number,
+            'account_holder': account_holder,
+        })
+        if account_form.is_valid():
+            account_forms.append(account_form)
+            continue
+
+        row_errors = []
+        for field, field_errors in account_form.errors.items():
+            field_instance = account_form.fields.get(field)
+            label = field_instance.label if field_instance else field
+            row_errors.extend(f"{label}: {error}" for error in field_errors)
+        errors.append(f"Account {index}: {'; '.join(row_errors)}")
+
+    if errors:
+        return 0, "Please correct the account details. " + " ".join(errors)
+    if not account_forms:
+        return 0, "Enter at least one bank account."
+
+    with db_transaction.atomic():
+        for account_form in account_forms:
+            account = account_form.save(commit=False)
+            account.project = project
+            account.is_manual = True
+            account.save()
+
+    return len(account_forms), None
+
+
+@login_required(login_url='login')
+def chat_workspace_view(request):
+    projects = Project.objects.filter(user=request.user).order_by('name', 'id')
+    conversations = ChatConversation.objects.filter(
+        user=request.user, project__user=request.user
+    ).select_related('project').order_by('-updated_at', '-id')
+
+    if request.method == 'POST':
+        if 'create_chat' in request.POST:
+            project = get_object_or_404(Project, id=request.POST.get('project_id'), user=request.user)
+            conversation = ChatConversation.objects.create(
+                project=project,
+                user=request.user,
+            )
+            return redirect(f"{request.path}?conversation={conversation.id}")
+
+        if 'send_chat' not in request.POST:
+            messages.error(request, "Choose an action and try again.")
+            return redirect('chat_workspace')
+
+        conversation = get_object_or_404(
+            ChatConversation,
+            id=request.POST.get('conversation_id'),
+            user=request.user,
+            project__user=request.user,
+        )
+        instruction = request.POST.get('message', '').strip()
+        files = request.FILES.getlist('file')
+        raw_manifest = request.POST.get('chunk_manifest', '').strip()
+        source_type = request.POST.get('source_type', 'STATEMENT')
+        if source_type not in dict(StatementUpload.SOURCE_CHOICES):
+            messages.error(request, "Choose a valid file type.")
+            return redirect(f"{request.path}?conversation={conversation.id}")
+        if not instruction:
+            messages.error(request, "Enter a message or instruction before sending.")
+            return redirect(f"{request.path}?conversation={conversation.id}")
+
+        staged_files = []
+        upload_id = None
+        if raw_manifest:
+            try:
+                upload_id, manifest_files = _parse_chat_upload_manifest(
+                    raw_manifest, request.user.id, conversation.project_id
+                )
+                staging_directory = _chat_upload_directory(
+                    request.user.id, conversation.project_id, upload_id
+                )
+                staged_files = _assemble_chat_uploads(staging_directory, manifest_files)
+            except ValueError as error:
+                messages.error(request, str(error))
+                return redirect(f"{request.path}?conversation={conversation.id}")
+        elif files:
+            form = StatementUploadForm(request.POST, request.FILES, user=request.user)
+            if not form.is_valid():
+                messages.error(request, f"Upload form is invalid: {form.errors}")
+                return redirect(f"{request.path}?conversation={conversation.id}")
+            if form.cleaned_data['project'].id != conversation.project_id:
+                messages.error(request, "The uploaded files must belong to this conversation's project.")
+                return redirect(f"{request.path}?conversation={conversation.id}")
+            try:
+                _validate_chat_upload_files([
+                    {'name': file.name, 'size': file.size} for file in files
+                ])
+            except ValueError as error:
+                messages.error(request, str(error))
+                return redirect(f"{request.path}?conversation={conversation.id}")
+
+        if (staged_files or files) and not conversation.batch_id:
+            conversation.batch = AnalysisBatch.objects.create(
+                project=conversation.project,
+                name=f"Chat {timezone.localtime():%Y-%m-%d %H:%M}",
+            )
+            conversation.save(update_fields=['batch'])
+
+        user_message = ProjectChatMessage.objects.create(
+            project=conversation.project,
+            batch=conversation.batch,
+            conversation=conversation,
+            user=request.user,
+            role='REVIEWER',
+            content=instruction,
+        )
+
+        if conversation.title == 'New chat':
+            conversation.title = instruction.splitlines()[0][:180]
+        conversation.updated_at = timezone.now()
+        conversation.save(update_fields=['title', 'updated_at'])
+
+        if staged_files or files:
+            upload_ids = []
+            if staged_files:
+                for path, filename in staged_files:
+                    with path.open('rb') as uploaded_file:
+                        upload = StatementUpload.objects.create(
+                            file=File(uploaded_file, name=filename),
+                            project=conversation.project,
+                            batch=conversation.batch,
+                            conversation=conversation,
+                            chat_message=user_message,
+                            user=request.user,
+                            status='PENDING',
+                            source_type=source_type,
+                            processing_instructions=instruction,
+                        )
+                    upload_ids.append(upload.id)
+            else:
+                for file in files:
+                    upload = StatementUpload.objects.create(
+                        file=file,
+                        project=conversation.project,
+                        batch=conversation.batch,
+                        conversation=conversation,
+                        chat_message=user_message,
+                        user=request.user,
+                        status='PENDING',
+                        source_type=source_type,
+                        processing_instructions=instruction,
+                    )
+                    upload_ids.append(upload.id)
+            if upload_id:
+                shutil.rmtree(_chat_upload_directory(
+                    request.user.id, conversation.project_id, upload_id
+                ))
+
+            assistant_message = ProjectChatMessage.objects.create(
+                project=conversation.project,
+                batch=conversation.batch,
+                conversation=conversation,
+                user=request.user,
+                role='ASSISTANT',
+                content=f"Analyzing {len(upload_ids)} file(s). I’ll respond here when processing is complete.",
+                reply_pending=True,
+            )
+            threading.Thread(
+                target=process_batch_in_background,
+                args=(
+                    upload_ids, conversation.project_id, conversation.batch_id,
+                    conversation.id, assistant_message.id,
+                ),
+                daemon=True,
+            ).start()
+        else:
+            from .chat_service import generate_chat_reply
+
+            try:
+                reply = generate_chat_reply(conversation)
+            except Exception:
+                logger.exception("Could not generate a reply for chat conversation %s.", conversation.id)
+                reply = (
+                    "I couldn't generate a reply. Please check the Claude API key, workspace, "
+                    "and model configuration, then try again."
+                )
+            ProjectChatMessage.objects.create(
+                project=conversation.project,
+                batch=conversation.batch,
+                conversation=conversation,
+                user=request.user,
+                role='ASSISTANT',
+                content=reply,
+            )
+            conversation.updated_at = timezone.now()
+            conversation.save(update_fields=['updated_at'])
+
+        return redirect(f"{request.path}?conversation={conversation.id}")
+
+    selected_conversation = None
+    conversation_id = request.GET.get('conversation')
+    if conversation_id:
+        selected_conversation = get_object_or_404(
+            conversations, id=conversation_id
+        )
+    requested_project = (
+        projects.filter(id=request.GET.get('project_id')).first()
+        if request.GET.get('project_id') and not selected_conversation
+        else None
+    )
+    messages_for_chat = []
+    chat_uploads = []
+    unattached_uploads = []
+    is_processing = False
+    if selected_conversation:
+        messages_for_chat = list(
+            selected_conversation.messages.select_related('user')
+            .prefetch_related('attachments')
+            .order_by('created_at', 'id')
+        )
+        for index, chat_message in enumerate(messages_for_chat):
+            if (
+                chat_message.role != 'ASSISTANT'
+                or chat_message.reply_pending
+                or index == 0
+            ):
+                continue
+            source_message = messages_for_chat[index - 1]
+            if source_message.role != 'REVIEWER':
+                continue
+            chat_message.show_report_link = any(
+                upload.status == 'COMPLETED'
+                for upload in source_message.attachments.all()
+            )
+        chat_uploads = selected_conversation.uploads.order_by('-uploaded_at')
+        unattached_uploads = chat_uploads.filter(chat_message__isnull=True)
+        is_processing = (
+            chat_uploads.filter(status__in=['PENDING', 'PROCESSING']).exists()
+            or selected_conversation.messages.filter(reply_pending=True).exists()
+        )
+
+    return render(request, 'analyzer/chat_workspace.html', {
+        'projects': projects,
+        'default_chat_project_id': (
+            selected_conversation.project_id if selected_conversation
+            else (
+                requested_project.id if requested_project
+                else (projects[0].id if projects else None)
+            )
+        ),
+        'conversations': conversations,
+        'selected_conversation': selected_conversation,
+        'messages_for_chat': messages_for_chat,
+        'chat_uploads': chat_uploads,
+        'unattached_uploads': unattached_uploads,
+        'is_processing': is_processing,
+    })
+
+
+@login_required(login_url='login')
+def chat_conversation_status_api(request, conversation_id):
+    conversation = get_object_or_404(
+        ChatConversation, id=conversation_id, user=request.user, project__user=request.user
+    )
+    return JsonResponse({
+        'is_processing': (
+            conversation.uploads.filter(status__in=['PENDING', 'PROCESSING']).exists()
+            or conversation.messages.filter(reply_pending=True).exists()
+        ),
+    })
 
 
 @login_required(login_url='login')
@@ -117,14 +639,13 @@ def project_setup_view(request, project_id):
     
     if request.method == 'POST':
         if 'add_account' in request.POST:
-            account_form = BankAccountForm(request.POST)
-            if account_form.is_valid():
-                account = account_form.save(commit=False)
-                account.project = project
-                account.is_manual = True
-                account.save()
-                messages.success(request, "Bank account registered successfully.")
-                return redirect('project_setup', project_id=project.id)
+            account_count, error = _create_manual_bank_accounts(project, request.POST)
+            if error:
+                messages.error(request, error)
+            else:
+                label = 'account' if account_count == 1 else 'accounts'
+                messages.success(request, f"Added {account_count} bank {label}.")
+            return redirect('project_setup', project_id=project.id)
         elif 'finish_setup' in request.POST:
             if BankAccount.objects.filter(project=project, is_manual=True).exists():
                 return redirect('project_detail', project_id=project.id)
@@ -152,16 +673,128 @@ def project_detail_view(request, project_id):
                 messages.error(request, "Error updating project.")
             return redirect('project_detail', project_id=project.id)
         elif 'add_account' in request.POST:
-            account_form = BankAccountForm(request.POST)
-            if account_form.is_valid():
-                account = account_form.save(commit=False)
-                account.project = project
-                account.is_manual = True
-                account.save()
-                messages.success(request, "Bank account registered successfully.")
-                return redirect('project_detail', project_id=project.id)
+            account_count, error = _create_manual_bank_accounts(project, request.POST)
+            if error:
+                messages.error(request, error)
             else:
-                messages.error(request, "Error adding bank account.")
+                label = 'account' if account_count == 1 else 'accounts'
+                messages.success(request, f"Added {account_count} bank {label}.")
+            return redirect('project_detail', project_id=project.id)
+        elif 'review_chat_submit' in request.POST:
+            from .models import AnalysisBatch
+
+            instruction = request.POST.get('message', '').strip()
+            files = request.FILES.getlist('file')
+            chat_form = StatementUploadForm(request.POST, request.FILES)
+            raw_manifest = request.POST.get('chunk_manifest', '').strip()
+            batch_id = request.POST.get('batch_id') or request.GET.get('batch_id')
+            batch = (
+                get_object_or_404(AnalysisBatch, id=batch_id, project=project)
+                if batch_id else AnalysisBatch.objects.filter(project=project).order_by('-created_at').first()
+            )
+
+            if not instruction:
+                messages.error(request, "Add a message or correction before submitting.")
+            elif files or raw_manifest:
+                staged_files = []
+                upload_id = None
+                source_type = request.POST.get('source_type', 'STATEMENT')
+                if source_type not in dict(StatementUpload.SOURCE_CHOICES):
+                    messages.error(request, "Choose a valid file type.")
+                elif raw_manifest:
+                    try:
+                        upload_id, manifest_files = _parse_chat_upload_manifest(
+                            raw_manifest, request.user.id, project.id
+                        )
+                        staging_directory = _chat_upload_directory(request.user.id, project.id, upload_id)
+                        staged_files = _assemble_chat_uploads(staging_directory, manifest_files)
+                    except ValueError as error:
+                        messages.error(request, str(error))
+                elif chat_form.is_valid():
+                    source_type = chat_form.cleaned_data.get('source_type', 'STATEMENT')
+                else:
+                    messages.error(request, f"Upload form is invalid: {chat_form.errors}")
+
+                if (files and chat_form.is_valid()) or staged_files:
+                    if not batch:
+                        batch = AnalysisBatch.objects.create(project=project, name="Batch 1")
+                    upload_ids = []
+                    if staged_files:
+                        for path, filename in staged_files:
+                            with path.open('rb') as uploaded_file:
+                                upload = StatementUpload.objects.create(
+                                    file=File(uploaded_file, name=filename),
+                                    project=project,
+                                    batch=batch,
+                                    user=request.user,
+                                    status='PENDING',
+                                    source_type=source_type,
+                                    processing_instructions=instruction,
+                                )
+                            upload_ids.append(upload.id)
+                    else:
+                        for file in files:
+                            upload = StatementUpload.objects.create(
+                                file=file,
+                                project=project,
+                                batch=batch,
+                                user=request.user,
+                                status='PENDING',
+                                source_type=source_type,
+                                processing_instructions=instruction,
+                            )
+                            upload_ids.append(upload.id)
+                    if upload_id:
+                        shutil.rmtree(_chat_upload_directory(request.user.id, project.id, upload_id))
+                    ProjectChatMessage.objects.create(
+                        project=project, batch=batch, user=request.user,
+                        role='REVIEWER', content=instruction,
+                    )
+                    ProjectChatMessage.objects.create(
+                        project=project, batch=batch, user=request.user,
+                        role='ASSISTANT',
+                        content=f"Queued {len(upload_ids)} file(s) for analysis using your instructions.",
+                    )
+                    threading.Thread(
+                        target=process_batch_in_background,
+                        args=(upload_ids, project.id, batch.id)
+                    ).start()
+                    messages.success(request, f"Started processing {len(upload_ids)} file(s) for {batch.name}.")
+            elif batch:
+                target_uploads = list(StatementUpload.objects.filter(project=project, batch=batch))
+                if not target_uploads:
+                    messages.error(request, "Attach files first; there are no documents in this batch to reprocess.")
+                elif any(upload.status in ('PENDING', 'PROCESSING') for upload in target_uploads):
+                    messages.error(request, "Wait for the current batch processing to finish before reprocessing it.")
+                else:
+                    ProjectChatMessage.objects.create(
+                        project=project, batch=batch, user=request.user,
+                        role='REVIEWER', content=instruction,
+                    )
+                    for upload in target_uploads:
+                        upload.processing_instructions = '\n\n'.join(
+                            part for part in (upload.processing_instructions, instruction) if part
+                        )
+                        upload.status = 'PENDING'
+                        upload.error_message = None
+                        upload.save(update_fields=['processing_instructions', 'status', 'error_message'])
+                        upload.bank_accounts.all().delete()
+                    ProjectChatMessage.objects.create(
+                        project=project, batch=batch, user=request.user,
+                        role='ASSISTANT',
+                        content=f"Reprocessing {len(target_uploads)} document(s) in {batch.name} with your updated instructions.",
+                    )
+                    threading.Thread(
+                        target=process_batch_in_background,
+                        args=([upload.id for upload in target_uploads], project.id, batch.id)
+                    ).start()
+                    messages.success(request, f"Reprocessing {len(target_uploads)} document(s) in {batch.name}.")
+            else:
+                messages.error(request, "Attach a statement or reconciliation file to start a batch.")
+
+            from django.urls import reverse
+            url = reverse('project_detail', kwargs={'project_id': project.id})
+            return redirect(f"{url}?batch_id={batch.id}#review" if batch else f"{url}#review")
         elif 'upload_action' in request.POST or 'upload_statements' in request.POST:
             from .models import AnalysisBatch
             upload_form = StatementUploadForm(request.POST, request.FILES)
@@ -289,6 +922,11 @@ def project_detail_view(request, project_id):
     interbank_count = interbank_transactions.count()
     failed_uploads = uploads.filter(status='FAILED')
     exceptions_count = failed_uploads.count()
+    chat_messages = list(
+        ProjectChatMessage.objects.filter(project=project, batch=active_batch)
+        .select_related('user').order_by('-created_at', '-id')[:50]
+    )
+    chat_messages.reverse()
 
     context = {
         'project': project,
@@ -315,6 +953,7 @@ def project_detail_view(request, project_id):
         'uploads_count': uploads.count(),
         'batches': batches,
         'active_batch': active_batch,
+        'chat_messages': chat_messages,
     }
     return render(request, 'analyzer/project_detail.html', context)
 

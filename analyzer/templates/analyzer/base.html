@@ -35,9 +35,11 @@
   svg{display:block;}
 
   /* Sidebar */
-  .sidebar{width:280px;min-height:100vh;background:var(--sidebar-bg);display:flex;flex-direction:column;flex-shrink:0;position:fixed;top:0;left:0;bottom:0;z-index:100;}
+  .sidebar{width:280px;min-height:100vh;background:var(--sidebar-bg);display:flex;flex-direction:column;flex-shrink:0;position:fixed;top:0;left:0;bottom:0;z-index:100;transition:width .18s ease;}
   .sidebar-brand{padding:18px 16px 14px;border-bottom:1px solid rgba(255,255,255,0.07);display:flex;align-items:center;gap:9px;}
   .sidebar-mark{width:28px;height:28px;border:1.5px solid var(--accent);border-radius:5px;display:grid;place-items:center;flex-shrink:0;background:rgba(122,42,46,0.12);}
+  .sidebar-toggle{width:28px;height:28px;display:grid;place-items:center;flex-shrink:0;margin-left:auto;border:1px solid rgba(255,255,255,0.16);border-radius:6px;background:transparent;color:var(--sidebar-text-active);font-size:18px;line-height:1;cursor:pointer;}
+  .sidebar-toggle:hover{background:var(--sidebar-hover);}
   .sidebar-brand-name{font-family:'Source Serif 4';font-size:15px;font-weight:600;color:#E8ECF4;line-height:1.2;}
   .sidebar-brand-sub{font-size:10px;color:var(--sidebar-text);margin-top:1px;line-height:1.2;}
   .sidebar-nav{padding:12px 0;flex:1;}
@@ -57,7 +59,34 @@
   .sidebar-logout:hover{color:#E8ECF4;}
 
   /* Main */
-  .main-content{margin-left:280px;flex:1;min-height:100vh;display:flex;flex-direction:column;width:100%;}
+  .main-content{margin-left:280px;flex:1;min-height:100vh;display:flex;flex-direction:column;width:100%;transition:margin-left .18s ease;}
+  .account-entry-rows{display:grid;gap:9px;max-height:42vh;overflow-y:auto;padding:1px 2px 1px 1px;}
+  .account-entry-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) 34px;align-items:end;gap:9px;padding:11px;border:1px solid var(--line-soft);border-radius:8px;background:var(--paper);}
+  .account-entry-row .field{min-width:0;margin:0;}
+  .account-entry-row .field label{font-size:11.5px;}
+  .account-entry-row .field input{padding:8px 9px;font-size:12.5px;}
+  .account-entry-remove{width:32px;height:36px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--muted);font-size:17px;cursor:pointer;}
+  .account-entry-remove:hover:not(:disabled){border-color:var(--flag);color:var(--flag);}
+  .account-entry-remove:disabled{opacity:.35;cursor:not-allowed;}
+  .add-account-row-button{margin-top:10px;}
+  @media(max-width:480px){
+    .account-entry-row{grid-template-columns:minmax(0,1fr) 34px;gap:7px;}
+    .account-entry-row .field:first-child,.account-entry-row .field:nth-child(2){grid-column:1;}
+    .account-entry-remove{grid-column:2;grid-row:1/3;align-self:center;}
+  }
+  @media(min-width:701px){
+    body.main-sidebar-collapsed .sidebar{width:72px;}
+    body.main-sidebar-collapsed .main-content{margin-left:72px;}
+    body.main-sidebar-collapsed .sidebar-brand{gap:5px;padding-right:5px;padding-left:5px;}
+    body.main-sidebar-collapsed .sidebar-brand-copy,
+    body.main-sidebar-collapsed .nav-label,
+    body.main-sidebar-collapsed .nav-badge,
+    body.main-sidebar-collapsed .sidebar-user{display:none;}
+    body.main-sidebar-collapsed .nav-item{justify-content:center;gap:0;padding-right:0;padding-left:0;}
+    body.main-sidebar-collapsed .sidebar-footer{justify-content:center;padding-right:0;padding-left:0;}
+    body.main-sidebar-collapsed .sidebar-toggle{margin-left:0;}
+  }
+  @media(max-width:700px){.sidebar-toggle{display:none;}}
   
   #toast-container { position:fixed; bottom:24px; right:24px; z-index:99999; display:flex; flex-direction:column; gap:12px; }
   .toast { background:var(--panel); border:1px solid var(--line); box-shadow:0 12px 40px rgba(21,31,53,0.15); padding:16px 20px; border-radius:8px; display:flex; align-items:center; gap:14px; font-size:13.5px; color:var(--ink); font-weight:500; animation:slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
@@ -68,7 +97,7 @@
   {% block extra_css %}{% endblock %}
 </style>
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
 
 <!-- Sidebar -->
 <aside class="sidebar">
@@ -78,31 +107,38 @@
         <path d="M2 8.5L6 12L14 3" stroke="#7A2A2E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     </div>
-    <div>
+    <div class="sidebar-brand-copy">
       <div class="sidebar-brand-name">Cash Proof</div>
       <div class="sidebar-brand-sub">Interbank &amp; cash reconciliation</div>
     </div>
+    <button class="sidebar-toggle" type="button" id="main-sidebar-toggle" aria-label="Collapse main navigation" aria-expanded="true" aria-controls="main-navigation" title="Collapse main navigation">‹</button>
   </div>
 
-  <nav class="sidebar-nav">
-    <a href="{% url 'project_list' %}" class="nav-item {% block nav_dashboard_class %}{% endblock %}" id="nav-dashboard">
+  <nav class="sidebar-nav" id="main-navigation">
+    <a href="{% url 'project_list' %}" class="nav-item {% block nav_dashboard_class %}{% endblock %}" id="nav-dashboard" aria-label="Dashboard" title="Dashboard">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
       </svg>
-      Dashboard
+      <span class="nav-label">Dashboard</span>
     </a>
-    <a href="{% url 'project_workspace' %}" class="nav-item {% block nav_workspace_class %}{% endblock %}" id="nav-workspace">
+    <a href="{% url 'project_workspace' %}" class="nav-item {% block nav_workspace_class %}{% endblock %}" id="nav-workspace" aria-label="Project Workspace" title="Project Workspace">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
       </svg>
-      Project Workspace
+      <span class="nav-label">Project Workspace</span>
       {% if projects.count %}<span class="nav-badge">{{ projects.count }}</span>{% endif %}
     </a>
-    <a href="{% url 'bank_account_list' %}" class="nav-item {% block nav_bank_class %}{% endblock %}" id="nav-bank-accounts">
+    <a href="{% url 'chat_workspace' %}" class="nav-item {% block nav_chat_class %}{% endblock %}" id="nav-chat" aria-label="Chat" title="Chat">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/>
+      </svg>
+      <span class="nav-label">Chat</span>
+    </a>
+    <a href="{% url 'bank_account_list' %}" class="nav-item {% block nav_bank_class %}{% endblock %}" id="nav-bank-accounts" aria-label="Bank Accounts" title="Bank Accounts">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>
       </svg>
-      Bank Accounts
+      <span class="nav-label">Bank Accounts</span>
     </a>
   </nav>
 
@@ -135,6 +171,43 @@ function showToaster(msg, type='info', autoClose=false, toastId=null) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  const accountRows = document.getElementById('manual-account-rows');
+  const addAccountRowButton = document.getElementById('add-manual-account-row');
+  if (accountRows && addAccountRowButton) {
+    const updateRemoveButtons = () => {
+      const rows = accountRows.querySelectorAll('.account-entry-row');
+      rows.forEach(row => {
+        row.querySelector('.account-entry-remove').disabled = rows.length === 1;
+      });
+    };
+    addAccountRowButton.addEventListener('click', () => {
+      const row = accountRows.querySelector('.account-entry-row').cloneNode(true);
+      row.querySelectorAll('input').forEach(input => { input.value = ''; });
+      accountRows.appendChild(row);
+      updateRemoveButtons();
+      row.querySelector('input').focus();
+    });
+    accountRows.addEventListener('click', event => {
+      const removeButton = event.target.closest('.account-entry-remove');
+      if (removeButton && accountRows.contains(removeButton)) {
+        removeButton.closest('.account-entry-row').remove();
+        updateRemoveButtons();
+      }
+    });
+    updateRemoveButtons();
+  }
+
+  const sidebarToggle = document.getElementById('main-sidebar-toggle');
+  if (sidebarToggle) {
+    sidebarToggle.addEventListener('click', () => {
+      const collapsed = document.body.classList.toggle('main-sidebar-collapsed');
+      sidebarToggle.textContent = collapsed ? '›' : '‹';
+      sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+      sidebarToggle.setAttribute('aria-label', collapsed ? 'Expand main navigation' : 'Collapse main navigation');
+      sidebarToggle.title = collapsed ? 'Expand main navigation' : 'Collapse main navigation';
+    });
+  }
+
   let isPolling = false;
   function checkStatus() {
     {% if user.is_authenticated %}

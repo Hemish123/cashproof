@@ -2070,16 +2070,21 @@ from decimal import Decimal, InvalidOperation
 
 import pdfplumber
 from django.conf import settings
-from openai import OpenAI
+from anthropic import Anthropic
+# from openai import OpenAI  # Legacy provider retained for rollback.
 
 from .base import BaseParser
 
 logger = logging.getLogger(__name__)
 
-# Global, process-wide cap on simultaneous AI calls: every call from any file/thread acquires this first.
-_GLOBAL_AI_CALL_SEMAPHORE = threading.Semaphore(
-    getattr(settings, 'MAX_TOTAL_CONCURRENT_AI_CALLS', 15)
-)
+def _get_global_ai_semaphore():
+    """Lazily create the semaphore so that settings access happens only after Django
+    test / override_settings has configured the environment (fixes test collection)."""
+    if not hasattr(_get_global_ai_semaphore, '_semaphore'):
+        _get_global_ai_semaphore._semaphore = threading.Semaphore(
+            getattr(settings, 'MAX_TOTAL_CONCURRENT_AI_CALLS', 15)
+        )
+    return _get_global_ai_semaphore._semaphore
 
 # Page types the model may report for pages that legitimately hold no transactions.
 NON_TX_PAGE_TYPES = {'summary', 'check_images', 'blank', 'other', 'disclosures'}
@@ -2100,6 +2105,10 @@ class StatementParseError(ValueError):
     """The statement could not be read reliably. Message is user-presentable."""
 
 
+class _ClaudeWorkspaceConfigurationError(StatementParseError):
+    """The Claude API key requires a workspace selection that is not configured."""
+
+
 class _TruncatedResponse(Exception):
     """Model output was cut off (finish_reason == 'length')."""
 
@@ -2110,6 +2119,50 @@ class _EmptyResponse(Exception):
 
 def _dbg(msg):
     print(f"[DEBUG] {msg}")
+
+
+_CLAUDE_PRICING_USD_PER_MILLION = {
+    # Anthropic API pricing checked 2026-12-04.
+    "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
+    "claude-haiku-4-5": (Decimal("1"), Decimal("5")),
+    "claude-haiku-4-5-20251001": (Decimal("1"), Decimal("5")),
+    "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50")),
+}
+
+
+def _log_claude_usage(response, model):
+    usage = getattr(response, "usage", None)
+    input_tokens = getattr(usage, "input_tokens", None)
+    output_tokens = getattr(usage, "output_tokens", None)
+    if not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+        print(
+            f"[CLAUDE_USAGE] model={model} token_usage=unavailable "
+            "estimated_cost_usd=unavailable"
+        )
+        return
+
+    total_tokens = input_tokens + output_tokens
+    pricing = _CLAUDE_PRICING_USD_PER_MILLION.get(model)
+    if model == "claude-haiku-5-5" and input_tokens > 100_000:
+        pricing = (Decimal("0.50"), Decimal("2.50"))
+    if pricing is None:
+        print(
+            f"[CLAUDE_USAGE] model={model} input_tokens={input_tokens} "
+            f"output_tokens={output_tokens} total_tokens={total_tokens} "
+            "estimated_cost_usd=unavailable (no pricing configured)"
+        )
+        return
+
+    input_rate, output_rate = pricing
+    input_cost = Decimal(input_tokens) * input_rate / Decimal(1_000_000)
+    output_cost = Decimal(output_tokens) * output_rate / Decimal(1_000_000)
+    total_cost = input_cost + output_cost
+    print(
+        f"[CLAUDE_USAGE] model={model} input_tokens={input_tokens} "
+        f"output_tokens={output_tokens} total_tokens={total_tokens} "
+        f"input_cost_usd={input_cost:.8f} output_cost_usd={output_cost:.8f} "
+        f"estimated_cost_usd={total_cost:.8f}"
+    )
 
 
 class PDFStatementParser(BaseParser):
@@ -2260,7 +2313,10 @@ class PDFStatementParser(BaseParser):
         self._page_totals = []
         self._check_image_pages = set()
         try:
-            return self._parse_via_openai()
+            # return self._parse_via_openai()  # Legacy provider call retained for rollback.
+            return self._parse_via_claude()
+        except _ClaudeWorkspaceConfigurationError:
+            raise
         except Exception as ai_err:
             print("\n" + "=" * 50)
             print("🛑 AI PARSING FAILED! DEBUG INFO BELOW:")
@@ -2282,46 +2338,155 @@ class PDFStatementParser(BaseParser):
     # AI plumbing
     # ------------------------------------------------------------------
     def _build_client(self):
-        api_key = getattr(settings, "OPENAI_API_KEY", None)
+        api_key = getattr(settings, "CLAUDE_API_KEY", None)
         if not api_key:
-            raise ValueError("OPENAI_API_KEY is not defined in Django settings.")
-        return OpenAI(api_key=api_key)
+            raise ValueError("ANTHROPIC_API_KEY is not defined in Django settings.")
+        client_options = {
+            "api_key": api_key,
+            "timeout": getattr(settings, "CLAUDE_TIMEOUT", 90),
+        }
+        workspace_id = getattr(settings, "CLAUDE_WORKSPACE_ID", None)
+        if workspace_id:
+            client_options["default_headers"] = {
+                "anthropic-workspace-id": workspace_id,
+            }
+        return Anthropic(**client_options)
+
+    # Legacy OpenAI client setup:
+    # def _build_openai_client(self):
+    #     api_key = getattr(settings, "OPENAI_API_KEY", None)
+    #     if not api_key:
+    #         raise ValueError("OPENAI_API_KEY is not defined in Django settings.")
+    #     return OpenAI(api_key=api_key)
 
     @staticmethod
     def _loads_json(content):
         text = content.strip()
+        text = re.sub(r"(?m)^\s*```(?:json)?\s*$", "", text, flags=re.IGNORECASE).strip()
         if text.startswith("```"):
             text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.IGNORECASE).strip()
-        return json.loads(text)
+
+        decoder = json.JSONDecoder()
+        documents = []
+        position = 0
+        while position < len(text):
+            while position < len(text) and text[position].isspace():
+                position += 1
+            if position == len(text):
+                break
+            try:
+                document, position = decoder.raw_decode(text, position)
+            except json.JSONDecodeError as error:
+                if documents:
+                    raise StatementParseError(
+                        "Claude returned non-JSON text after its JSON response."
+                    ) from error
+                raise
+            documents.append(document)
+
+        if len(documents) == 1:
+            return documents[0]
+        if not documents or any(
+            not isinstance(document, dict)
+            or set(document) != {"pages"}
+            or not isinstance(document["pages"], list)
+            for document in documents
+        ):
+            raise StatementParseError(
+                "Claude returned multiple JSON documents that cannot be safely combined."
+            )
+
+        pages = []
+        seen_page_numbers = set()
+        for document in documents:
+            for page in document["pages"]:
+                page_number = page.get("page") if isinstance(page, dict) else None
+                if not isinstance(page_number, int) or isinstance(page_number, bool):
+                    raise StatementParseError(
+                        "Claude returned multiple page documents without distinct page numbers."
+                    )
+                if page_number in seen_page_numbers:
+                    raise StatementParseError(
+                        f"Claude returned more than one result for page {page_number}."
+                    )
+                seen_page_numbers.add(page_number)
+                pages.append(page)
+        return {"pages": pages}
 
     def _ai_request(self, client, messages, model=None, max_retries=4):
-        model = model or getattr(settings, "OPENAI_MODEL", "gpt-4.1-mini")
+        model = model or getattr(settings, "CLAUDE_MODEL", "claude-sonnet-5-5")
+        system_message = next(
+            (message["content"] for message in messages if message.get("role") == "system"),
+            "You are a precise financial document extraction agent. Return valid JSON only.",
+        )
+        user_content = next(
+            (message["content"] for message in messages if message.get("role") == "user"),
+            None,
+        )
+        if user_content is None:
+            raise ValueError("Claude request is missing a user message.")
+
+        if isinstance(user_content, str):
+            claude_content = user_content
+        else:
+            claude_content = []
+            for block in user_content:
+                if block.get("type") == "text":
+                    claude_content.append({"type": "text", "text": block["text"]})
+                elif block.get("type") == "image_url":
+                    image_url = block["image_url"]["url"]
+                    match = re.fullmatch(r"data:image/(jpeg|png|gif|webp);base64,(.+)", image_url, re.DOTALL)
+                    if not match:
+                        raise ValueError("Unsupported image data URL in Claude request.")
+                    claude_content.append({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": f"image/{match.group(1)}",
+                            "data": match.group(2),
+                        },
+                    })
+                else:
+                    raise ValueError(f"Unsupported Claude content block: {block.get('type')!r}")
+
+        max_tokens = getattr(settings, "CLAUDE_MAX_TOKENS", 8192)
         for attempt in range(max_retries):
             try:
-                with _GLOBAL_AI_CALL_SEMAPHORE:
-                    response = client.chat.completions.create(
+                with _get_global_ai_semaphore():
+                    response = client.messages.create(
                         model=model,
-                        messages=messages,
-                        response_format={"type": "json_object"},
-                        timeout=90,
+                        max_tokens=max_tokens,
+                        system=system_message,
+                        messages=[{"role": "user", "content": claude_content}],
                     )
-                choice = response.choices[0]
-                finish = choice.finish_reason
-                content = choice.message.content
+                _log_claude_usage(response, model)
+                finish = response.stop_reason
+                content = "".join(
+                    block.text for block in response.content
+                    if getattr(block, "type", None) == "text"
+                )
 
-                if finish == "length":
-                    raise _TruncatedResponse("Model output truncated (finish_reason=length)")
-                if finish == "content_filter":
+                if finish == "max_tokens":
+                    raise _TruncatedResponse("Claude response truncated (stop_reason=max_tokens)")
+                if finish == "refusal":
                     raise StatementParseError("The AI provider's content filter blocked this request.")
                 if not content:
-                    refusal = getattr(choice.message, "refusal", None)
-                    raise _EmptyResponse(f"Empty model response (finish_reason={finish!r}, refusal={refusal!r})")
+                    raise _EmptyResponse(f"Empty Claude response (stop_reason={finish!r})")
                 return self._loads_json(content)
 
             except (_TruncatedResponse, StatementParseError):
                 raise
             except Exception as e:
                 err_text = str(e).lower()
+                if (
+                    "this api key is not scoped to a workspace" in err_text
+                    and "anthropic-workspace-id" in err_text
+                ):
+                    raise _ClaudeWorkspaceConfigurationError(
+                        "Claude rejected the API key because it is organization-scoped. "
+                        "Set ANTHROPIC_WORKSPACE_ID (or CLAUDE_WORKSPACE_ID) on the server, "
+                        "or use a Developer API key scoped to one workspace."
+                    ) from e
                 is_rate_limit = ("429" in err_text or "rate limit" in err_text
                                  or "rate_limit" in err_text or "too many requests" in err_text)
                 is_transient = (is_rate_limit or isinstance(e, _EmptyResponse)
@@ -2333,6 +2498,46 @@ class PDFStatementParser(BaseParser):
                 wait_s = base_wait * (2 ** attempt) + random.uniform(0, 1)
                 _dbg(f"Transient API error ({e}); retrying in {wait_s:.1f}s (attempt {attempt + 1}/{max_retries})")
                 time.sleep(wait_s)
+
+    # Legacy OpenAI request implementation retained for rollback:
+    # def _ai_request_openai(self, client, messages, model=None, max_retries=4):
+    #     model = model or getattr(settings, "OPENAI_MODEL", "gpt-4.1-mini")
+    #     for attempt in range(max_retries):
+    #         try:
+    #             with _GLOBAL_AI_CALL_SEMAPHORE:
+    #                 response = client.chat.completions.create(
+    #                     model=model,
+    #                     messages=messages,
+    #                     response_format={"type": "json_object"},
+    #                     timeout=90,
+    #                 )
+    #             choice = response.choices[0]
+    #             finish = choice.finish_reason
+    #             content = choice.message.content
+    #             if finish == "length":
+    #                 raise _TruncatedResponse("Model output truncated (finish_reason=length)")
+    #             if finish == "content_filter":
+    #                 raise StatementParseError("The AI provider's content filter blocked this request.")
+    #             if not content:
+    #                 refusal = getattr(choice.message, "refusal", None)
+    #                 raise _EmptyResponse(
+    #                     f"Empty model response (finish_reason={finish!r}, refusal={refusal!r})"
+    #                 )
+    #             return self._loads_json(content)
+    #         except (_TruncatedResponse, StatementParseError):
+    #             raise
+    #         except Exception as e:
+    #             err_text = str(e).lower()
+    #             is_rate_limit = ("429" in err_text or "rate limit" in err_text
+    #                              or "rate_limit" in err_text or "too many requests" in err_text)
+    #             is_transient = (is_rate_limit or isinstance(e, _EmptyResponse)
+    #                             or "timeout" in err_text or "timed out" in err_text
+    #                             or "500" in err_text or "502" in err_text or "503" in err_text)
+    #             if not is_transient or attempt == max_retries - 1:
+    #                 raise
+    #             base_wait = 5 if is_rate_limit else 2
+    #             wait_s = base_wait * (2 ** attempt) + random.uniform(0, 1)
+    #             time.sleep(wait_s)
 
     # ------------------------------------------------------------------
     # Page classification / rendering
@@ -2721,6 +2926,8 @@ class PDFStatementParser(BaseParser):
             "on the page or given above, and ALWAYS output full YYYY-MM-DD dates.\n"
             "If multiple pages are included, each is marked '=== PAGE N ==='. Return exactly ONE entry in "
             "'pages' for EVERY page shown, with its page number.\n"
+            "Return exactly one valid JSON object with all pages in its 'pages' array. Do not return "
+            "separate JSON objects per page, prose, or code fences.\n"
             "'page_type' must be one of: transactions | summary | check_images | blank | other | unreadable.\n"
             "  - 'transactions': the page contains ANY transaction rows (then list them all).\n"
             "  - 'unreadable': you cannot read the page (never return an empty list for a page that visibly "
@@ -2751,6 +2958,16 @@ class PDFStatementParser(BaseParser):
             "Preserve the order of rows exactly as printed. Copy the running 'balance' when the statement "
             "prints one, else null.\n"
         )
+        review_instructions = str(getattr(self, 'review_instructions', '') or '').strip()
+        if review_instructions:
+            common += (
+                "REVIEWER CORRECTIONS (apply to this document during reprocessing):\n"
+                f"{review_instructions}\n"
+                "When reviewer instructions conflict, follow the most recent correction.\n"
+                "Use reviewer corrections to identify or correct only the clearly matching printed rows. "
+                "Do not invent transactions. For a row explicitly identified by the reviewer as an interbank "
+                "transfer, set 'reviewer_confirmed_interbank' to true; set it false for all other rows.\n"
+            )
 
         if not self._recon:
             # ----- ordinary bank statement: the original instructions, nothing about reconciliation -----
@@ -2770,7 +2987,8 @@ class PDFStatementParser(BaseParser):
                 "          \"category\": \"Category name or null\",\n"
                 "          \"account_number\": \"9625\",\n"
                 "          \"section\": \"detail\",\n"
-                "          \"check_number\": null\n"
+                "          \"check_number\": null,\n"
+                "          \"reviewer_confirmed_interbank\": false\n"
                 "        }\n"
                 "      ]\n"
                 "    }\n"
@@ -2833,7 +3051,8 @@ class PDFStatementParser(BaseParser):
             "          \"section\": \"detail\",\n"
             "          \"check_number\": null,\n"
             "          \"cleared_status\": \"uncleared\",\n"
-            "          \"clr_mark\": null\n"
+            "          \"clr_mark\": null,\n"
+            "          \"reviewer_confirmed_interbank\": false\n"
             "        }\n"
             "      ],\n"
             "      \"printed_totals\": [{\"label\": \"Total Checks and Payments\", \"kind\": \"payments_total\", "
@@ -2881,6 +3100,7 @@ class PDFStatementParser(BaseParser):
             'category': self.derive_category(desc, raw.get("category"), amt),
             'account_number': raw.get('account_number') or self.account_number,
             'cleared_status': cleared_status,
+            'reviewer_confirmed_interbank': bool(raw.get('reviewer_confirmed_interbank')),
             # internal only — removed before results are returned
             '_section': str(raw.get('section') or '').strip().lower() or None,
             '_check_no': (str(raw.get('check_number')).strip().rstrip('*') if raw.get('check_number') else None),
@@ -2993,8 +3213,13 @@ class PDFStatementParser(BaseParser):
 
         txs, counts, page_types = self._normalise_tx_response(tx_res, page_nums)
         suspicious = self._find_suspicious_pages(chunk, counts, page_types)
+        page_modes = {
+            data["p_idx"] + 1: "vision" if data["use_vision"] else "text"
+            for data in chunk
+        }
         _dbg(f"Page(s) {page_nums} done in {time.time() - start:.2f}s "
-             f"(model={model}, detail={image_detail}, txs={len(txs)}, suspicious={suspicious})")
+             f"(model={model}, detail={image_detail}, modes={page_modes}, "
+             f"page_types={page_types}, txs={len(txs)}, suspicious={suspicious})")
         return {"txs": txs, "suspicious": suspicious}
 
     # ------------------------------------------------------------------
@@ -3276,7 +3501,7 @@ class PDFStatementParser(BaseParser):
     # ------------------------------------------------------------------
     # Main AI pipeline
     # ------------------------------------------------------------------
-    def _parse_via_openai(self):
+    def _parse_via_claude(self):
         client = self._build_client()
 
         with pdfplumber.open(self.file_path) as pdf:
@@ -3299,7 +3524,7 @@ class PDFStatementParser(BaseParser):
 
             page_results, suspicious_pages = [], []
             total_start = time.time()
-            normal_model = getattr(settings, "OPENAI_MODEL", "gpt-4.1-mini")
+            normal_model = getattr(settings, "CLAUDE_MODEL", "claude-sonnet-5-5")
             detail = getattr(settings, 'PDF_VISION_DETAIL', 'high')
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
                 futures = {executor.submit(self._extract_chunk, client, c, normal_model, detail): c

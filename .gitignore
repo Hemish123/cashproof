@@ -10,6 +10,7 @@ __pycache__/
 venv/
 ENV/
 env/
+.venv/
 
 # Django
 *.log

@@ -1,7 +1,41 @@
-# CashProof — AI Parsing Cost Analysis
+# CashProof — Historical OpenAI AI Parsing Cost Analysis
 
 Scenario: **12 bank statement PDFs × 30 pages each**, parsed by
-`analyzer/parsers/pdf_parser.py` (`_parse_via_openai`, Azure OpenAI client).
+`analyzer/parsers/pdf_parser.py`.
+
+> The active PDF parser now uses Anthropic Claude (`ANTHROPIC_API_KEY` and
+> `CLAUDE_MODEL`). The OpenAI pricing and estimates below are historical
+> reference only and must not be used to estimate Claude costs. OpenAI code
+> remains commented in the parser for rollback.
+
+## Runtime usage logging
+
+Each successful Claude Messages API response writes a `[CLAUDE_USAGE]` line to
+the application server's stdout/log stream. It includes input, output, and total
+tokens plus the estimated input, output, and combined cost in USD; prompt text
+and credentials are not logged. No usage data is displayed in the UI.
+
+The estimate uses Anthropic's published API rates checked on 2026-12-04:
+
+| Model ID | Input / million tokens | Output / million tokens |
+|---|---:|---:|
+| `claude-sonnet-5-5` | $2 | $10 |
+| `claude-haiku-4-5` | $1 | $5 |
+| `claude-haiku-5-5` (up to 100K input tokens) | $0.10 | $0.50 |
+| `claude-haiku-5-5` (over 100K input tokens) | $0.50 | $2.50 |
+
+This request path does not enable prompt caching. If `CLAUDE_MODEL` is changed
+to a model without configured rates, token counts are still logged but cost is
+marked unavailable rather than guessed. Actual billed amounts can differ due
+to pricing changes, discounts, or account-specific terms; see
+[Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing).
+
+The parser allows up to **32,768 output tokens per API response**. This is a
+per-call limit, not a shared budget across uploaded files; adding more files
+does not require multiplying it. The configured Haiku 4.5 model supports up
+to 64K output tokens (Sonnet 5.5 supports 128K). The cap only allows longer
+responses and does not itself incur charges for unused tokens.
+`CLAUDE_MAX_TOKENS` can override the default.
 
 ## 1. System Overview
 
@@ -71,8 +105,8 @@ INR at ₹84/USD.
 - Same token counts used for all models; only pricing changes.
 - GPT-5.5 may bill hidden reasoning tokens, so real savings with GPT-4.1 could be larger.
 - Image token counts may differ per model; confirm with real usage data.
-- The code uses `AzureOpenAI` (`AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `OPENAI_MODEL`
-  setting). Azure deployment names and prices may differ from OpenAI list prices.
-- The default model is `gpt-5.5`; change `OPENAI_MODEL` (and the Azure deployment) to switch.
+- These historical estimates assumed `AzureOpenAI` (`AZURE_OPENAI_API_KEY`,
+  `AZURE_OPENAI_ENDPOINT`, and `OPENAI_MODEL`). They no longer describe the active parser.
+- The active model is selected with `CLAUDE_MODEL`; confirm current Anthropic pricing separately.
 - Validate extraction accuracy on sample statements, especially scanned PDFs with mini.
 - GPT-5.5 retirement (Oct 14, 2026) per the original analysis — migration recommended.

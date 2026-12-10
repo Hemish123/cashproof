@@ -101,6 +101,7 @@ table.ledger tbody tr:last-child td{border-bottom:none}.ledger tbody tr:hover{ba
 .dropzone:hover{border-color:var(--accent);background:var(--accent-bg)}
 .dropzone-title{font-size:14px;font-weight:600;color:var(--ink);margin-bottom:6px}.dropzone-hint{font-size:12.5px;color:var(--muted)}
 .dropzone input[type=file]{position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @keyframes fadein{from{opacity:0}to{opacity:1}}
 #toast-container { position:fixed; bottom:24px; right:24px; z-index:99999; display:flex; flex-direction:column; gap:12px; }
 .toast { background:var(--panel); border:1px solid var(--line); box-shadow:0 12px 40px rgba(21,31,53,0.15); padding:16px 20px; border-radius:8px; display:flex; align-items:center; gap:14px; font-size:13.5px; color:var(--ink); font-weight:500; animation:slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
@@ -139,8 +140,8 @@ table.ledger tbody tr:last-child td{border-bottom:none}.ledger tbody tr:hover{ba
       </a>
       <button type="button" class="btn" id="edit-proj-btn" onclick="openM('editProjModal')">Edit project</button>
       <button type="button" class="btn" id="add-acct-btn" onclick="openM('addAcctModal')">+ Add bank account</button>
-      <button type="button" class="btn primary" id="add-stmt-btn" onclick="openM('addStmtModal')">+ Add Statements/Reconciliations</button>
-    </div>
+      <a href="{% url 'chat_workspace' %}?project_id={{ project.id }}" class="btn primary" id="open-review-chat-btn">Open review chat</a>
+
   </div>
   <div class="tabs-bar">
     <button class="tab-btn active" onclick="switchTab('proj')" id="tab-proj">Project &amp; accounts</button>
@@ -151,6 +152,7 @@ table.ledger tbody tr:last-child td{border-bottom:none}.ledger tbody tr:hover{ba
     <button class="tab-btn" onclick="switchTab('exceptions')" id="tab-exceptions">Exceptions <span class="tab-badge">{{ exceptions_count }}</span></button>
   </div>
   {% if messages %}<div class="alert-block">{% for message in messages %}<div class="alert alert-{{ message.tags }}"><span>{{ message }}</span><button class="alert-close" onclick="this.parentElement.remove()">x</button></div>{% endfor %}</div>{% endif %}
+
 
   <!-- TAB: Project & accounts -->
   <div class="tab-content active" id="content-proj">
@@ -222,7 +224,10 @@ table.ledger tbody tr:last-child td{border-bottom:none}.ledger tbody tr:hover{ba
             <h2 style="margin:0;">Documents</h2>
             <span class="panel-count">{{ uploads_count }} files</span>
           </div>
-          <button type="submit" class="btn sm" id="bulk-delete-btn" style="display:none; color:var(--flag); border-color:rgba(160,99,26,0.3);" onclick="return confirm('Delete selected documents?')">Delete Selected</button>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button type="button" class="btn sm" onclick="openM('addStmtModal')">Upload without chat</button>
+            <button type="submit" class="btn sm" id="bulk-delete-btn" style="display:none; color:var(--flag); border-color:rgba(160,99,26,0.3);" onclick="return confirm('Delete selected documents?')">Delete Selected</button>
+          </div>
         </div>
         {% if uploads %}{% for upload in uploads %}
         <div class="doc-row">
@@ -337,12 +342,18 @@ table.ledger tbody tr:last-child td{border-bottom:none}.ledger tbody tr:hover{ba
 <!-- MODAL: Add bank account -->
 <div class="modal-overlay" id="addAcctModal">
   <div class="modal-box">
-    <div class="modal-head"><h2>Add bank account</h2><button type="button" class="modal-close" onclick="closeM('addAcctModal')">&#x2715;</button></div>
-    <form method="POST">{% csrf_token %}
-      <!-- <div class="field"><label>Account holder name</label><input type="text" name="account_holder" placeholder="Full name on the account"></div> -->
-      <div class="field"><label>Bank name <span style="color:var(--accent)">*</span></label><input type="text" name="bank_name" placeholder="e.g. First National" required></div>
-      <div class="field"><label>Account number <span style="color:var(--accent)">*</span></label><input type="text" name="account_number" placeholder="Full account number" required></div>
-      <div class="modal-actions"><button type="button" class="btn" onclick="closeM('addAcctModal')">Cancel</button><button type="submit" name="add_account" class="btn primary" id="save-acct-btn">Add account</button></div>
+    <div class="modal-head"><h2>Add bank accounts</h2><button type="button" class="modal-close" onclick="closeM('addAcctModal')">&#x2715;</button></div>
+    <form method="POST" id="manual-account-form">{% csrf_token %}
+      <p class="modal-hint">Add one or more accounts. Remove unused rows before saving.</p>
+      <div class="account-entry-rows" id="manual-account-rows" aria-live="polite">
+        <div class="account-entry-row">
+          <div class="field"><label>Bank name <span style="color:var(--accent)">*</span><input type="text" name="bank_name" placeholder="e.g. First National" required></label></div>
+          <div class="field"><label>Account number <span style="color:var(--accent)">*</span><input type="text" name="account_number" placeholder="Full account number" required></label></div>
+          <button type="button" class="account-entry-remove" aria-label="Remove this account row" title="Remove this account row" disabled>&times;</button>
+        </div>
+      </div>
+      <button type="button" class="btn add-account-row-button" id="add-manual-account-row">+ Add another account</button>
+      <div class="modal-actions"><button type="button" class="btn" onclick="closeM('addAcctModal')">Cancel</button><button type="submit" name="add_account" class="btn primary" id="save-acct-btn">Save accounts</button></div>
     </form>
   </div>
 </div>
