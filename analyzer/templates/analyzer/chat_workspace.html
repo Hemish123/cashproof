@@ -102,6 +102,54 @@
   width: auto;
   min-width: 100%;
 }
+
+.message-content {
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+.message-content pre {
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 12px;
+    margin: 12px 0;
+    background: #f3f2ed;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.message-content pre code {
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+}
+
+.message-content blockquote {
+    border-left: 3px solid var(--accent);
+    padding: 8px 14px;
+    margin: 12px 0;
+    background: var(--panel-alt);
+    color: var(--muted);
+}
+
+.message-content a {
+    color: var(--accent);
+    text-decoration: underline;
+    overflow-wrap: anywhere;
+}
+
+.message-content hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 16px 0;
+}
+
+.message-content img {
+    display: none;
+}
+
 .message-report-link{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--accent);font-size:12px;font-weight:600;text-decoration:none;}
 
   .message.user .message-content{background:#f3f2ed;border:1px solid var(--line-soft);padding:11px 14px;border-radius:14px 4px 14px 14px;}
@@ -535,6 +583,8 @@
 {% endblock %}
 
 {% block extra_body %}
+<script src="https://cdn.jsdelivr.net/npm/marked@14.1.4/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
 <script>
 (() => {
   window.useChatPrompt = prompt => {
@@ -827,6 +877,65 @@
   // Ensure scroll to bottom on initial load (in case of new messages)
   const scrollArea = document.getElementById('chat-scroll');
   if(scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+
+  // Render markdown content for all messages (moved from backend readable_chat filter).
+  // Uses marked.js for MD -> HTML (GFM tables, headings, lists, bold, code, etc.)
+  // and DOMPurify for safe sanitization. Tables are wrapped for responsive scroll.
+  // This fulfills the requirement to handle all HTML tag parsing/sanitization/rendering
+  // entirely in the UI layer.
+  function renderChatMessages() {
+    if (typeof marked === 'undefined' || typeof DOMPurify === 'undefined') {
+      console.warn('Markdown rendering libraries not loaded yet.');
+      return;
+    }
+
+    marked.setOptions({
+      gfm: true,
+      breaks: true,
+      headerIds: false,
+      mangle: false,
+    });
+
+    document.querySelectorAll('.message-content:not([data-rendered])').forEach(contentEl => {
+      const rawText = contentEl.textContent || '';
+      if (!rawText.trim()) return;
+
+      try {
+        // Parse markdown to HTML
+        let html = marked.parse(rawText);
+
+        // Sanitize (prevents XSS; allows safe tags like table, h1-6, p, ul, strong, etc.
+        // that match the previous backend whitelist + common markdown output)
+        let cleanHtml = DOMPurify.sanitize(html, {
+          FORBID_TAGS: ['img', 'svg', 'math', 'script', 'style'],
+          FORBID_ATTR: ['onerror', 'onload', 'style'],
+          ADD_ATTR: ['target'],
+          ALLOWED_TAGS: ['p','br','h1','h2','h3','h4','h5','h6','ul','ol','li','strong','em','code','pre','blockquote','table','thead','tbody','tr','th','td','caption','a','hr'],
+        });
+
+        contentEl.innerHTML = cleanHtml;
+
+        // Wrap tables with .table-wrapper (CSS provides scroll + styling)
+        contentEl.querySelectorAll('table').forEach(table => {
+          if (!table.closest('.table-wrapper')) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'table-wrapper';
+            table.parentNode.replaceChild(wrapper, table);
+            wrapper.appendChild(table);
+          }
+        });
+
+        contentEl.dataset.rendered = 'true';
+      } catch (err) {
+        console.error('Failed to render markdown content:', err);
+        // Fallback: keep original escaped text
+      }
+    });
+  }
+
+  // Run render on page load for static messages (assistant replies with tables/markdown).
+  // Optimistic UI messages are plain-text by design; full render happens post-reload.
+  renderChatMessages();
 })();
-</script>
+
 {% endblock %}
